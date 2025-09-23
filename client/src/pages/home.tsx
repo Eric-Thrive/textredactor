@@ -31,6 +31,12 @@ export default function Home() {
     setError(null);
   };
 
+  const handleFileError = (error: string) => {
+    setError(error);
+    setSelectedFile(null);
+    setProcessedDocument(null);
+  };
+
   const handleFileRemove = () => {
     setSelectedFile(null);
     setProcessedDocument(null);
@@ -124,6 +130,7 @@ export default function Home() {
           <FileUpload
             onFileSelect={handleFileSelect}
             onFileRemove={handleFileRemove}
+            onError={handleFileError}
             selectedFile={selectedFile}
             processingStatus={processingStatus}
             error={error}

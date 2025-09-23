@@ -9,6 +9,7 @@ import { ProcessingStatus } from '@/types/document';
 interface FileUploadProps {
   onFileSelect: (file: File) => void;
   onFileRemove: () => void;
+  onError: (error: string) => void;
   selectedFile: File | null;
   processingStatus: ProcessingStatus;
   error: string | null;
@@ -17,25 +18,37 @@ interface FileUploadProps {
 export function FileUpload({ 
   onFileSelect, 
   onFileRemove, 
+  onError,
   selectedFile, 
   processingStatus,
   error 
 }: FileUploadProps) {
   const [dragActive, setDragActive] = useState(false);
 
-  const onDrop = useCallback((acceptedFiles: File[]) => {
+  const onDrop = useCallback((acceptedFiles: File[], fileRejections: any[]) => {
+    // Handle rejected files
+    if (fileRejections.length > 0) {
+      const rejection = fileRejections[0];
+      const errors = rejection.errors.map((e: any) => e.message).join(', ');
+      onError(`File rejected: ${errors}`);
+      setDragActive(false);
+      return;
+    }
+
     if (acceptedFiles.length > 0) {
       const file = acceptedFiles[0];
       
       // Validate file size
       if (file.size > 50 * 1024 * 1024) {
+        onError('File size exceeds 50MB limit');
+        setDragActive(false);
         return;
       }
       
       onFileSelect(file);
     }
     setDragActive(false);
-  }, [onFileSelect]);
+  }, [onFileSelect, onError]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
