@@ -7,40 +7,63 @@ export class ExportUtils {
   }
 
   public static async exportAsPDF(document: ProcessedDocument): Promise<void> {
-    // Dynamic import for jsPDF
-    const jsPDF = (await import('jspdf')).default;
-    
-    const doc = new jsPDF();
-    const pageHeight = doc.internal.pageSize.height;
-    const pageWidth = doc.internal.pageSize.width;
-    const margin = 20;
-    const lineHeight = 6;
-    const maxLineWidth = pageWidth - (margin * 2);
-    
-    // Add title
-    doc.setFontSize(16);
-    doc.text('REDACTED DOCUMENT - HIPAA/FERPA COMPLIANT', margin, margin);
-    
-    // Add original filename
-    doc.setFontSize(10);
-    doc.text(`Original File: ${document.fileName}`, margin, margin + 10);
-    doc.text(`Processed: ${new Date().toLocaleString()}`, margin, margin + 15);
-    
-    // Add content
-    doc.setFontSize(12);
-    const lines = doc.splitTextToSize(document.redactedText, maxLineWidth);
-    let yPosition = margin + 30;
-    
-    for (const line of lines) {
-      if (yPosition > pageHeight - margin) {
-        doc.addPage();
-        yPosition = margin;
+    try {
+      // Dynamic import for jsPDF with error handling
+      let jsPDF: any;
+      try {
+        const jsPDFModule = await import('jspdf');
+        jsPDF = jsPDFModule.default;
+      } catch (importError) {
+        throw new Error('Failed to load PDF generator. Please check your internet connection and try again.');
       }
-      doc.text(line, margin, yPosition);
-      yPosition += lineHeight;
+
+      if (!document.redactedText || document.redactedText.trim().length === 0) {
+        throw new Error('No content available to export to PDF.');
+      }
+      
+      const doc = new jsPDF();
+      const pageHeight = doc.internal.pageSize.height;
+      const pageWidth = doc.internal.pageSize.width;
+      const margin = 20;
+      const lineHeight = 6;
+      const maxLineWidth = pageWidth - (margin * 2);
+      
+      // Add title with error handling
+      try {
+        doc.setFontSize(16);
+        doc.text('REDACTED DOCUMENT - HIPAA/FERPA COMPLIANT', margin, margin);
+        
+        // Add original filename
+        doc.setFontSize(10);
+        doc.text(`Original File: ${document.fileName}`, margin, margin + 10);
+        doc.text(`Processed: ${new Date().toLocaleString()}`, margin, margin + 15);
+        
+        // Add content with text overflow protection
+        doc.setFontSize(12);
+        const textToProcess = document.redactedText.length > 50000 
+          ? document.redactedText.substring(0, 50000) + '\n\n[Content truncated for PDF size limits]'
+          : document.redactedText;
+        
+        const lines = doc.splitTextToSize(textToProcess, maxLineWidth);
+        let yPosition = margin + 30;
+        
+        for (const line of lines) {
+          if (yPosition > pageHeight - margin) {
+            doc.addPage();
+            yPosition = margin;
+          }
+          doc.text(line, margin, yPosition);
+          yPosition += lineHeight;
+        }
+        
+        const filename = `${this.getFileNameWithoutExtension(document.fileName)}_redacted.pdf`;
+        doc.save(filename);
+      } catch (pdfError) {
+        throw new Error('Failed to generate PDF content. The document may be too large or contain unsupported characters.');
+      }
+    } catch (error) {
+      throw new Error(`PDF export failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
-    
-    doc.save(`${this.getFileNameWithoutExtension(document.fileName)}_redacted.pdf`);
   }
 
   public static exportDetectionReport(document: ProcessedDocument): void {
