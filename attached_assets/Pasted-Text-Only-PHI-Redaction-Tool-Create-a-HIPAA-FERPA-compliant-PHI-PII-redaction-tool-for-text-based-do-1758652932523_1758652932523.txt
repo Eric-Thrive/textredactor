@@ -1,0 +1,48 @@
+Text-Only PHI Redaction Tool
+Create a HIPAA/FERPA-compliant PHI/PII redaction tool for text-based documents only. This tool should handle native text extraction from PDFs and Word documents without OCR capabilities.
+Scope Definition
+INCLUDE:
+PDF files with native text and tables (searchable/selectable text)
+Microsoft Word documents (DOCX/DOC)
+Plain text files (.txt)
+EXCLUDE:
+OCR functionality (no Tesseract.js or image processing)
+PDF files containing only images
+Scanned documents requiring optical character recognition
+Image files (PNG, JPG, etc.)
+Core Requirements
+Privacy Compliance:
+HIPAA Compliance: Detect and redact all 18 HIPAA-defined PHI identifiers
+FERPA Compliance: Handle educational records and student information
+Client-side processing only: Zero external API calls or data transmission
+Session-only data retention: No persistent storage
+Document Processing:
+PDF Text Extraction: Use PDF.js for native text extraction from searchable PDFs
+Word Document Processing: Handle DOCX/DOC files with proper text extraction
+Table Structure Preservation: Maintain formatting while redacting content
+File Size Limit: Support files up to 50MB
+
+
+ry
+Chrome Browser Compatibility
+Target: Modern Chrome browsers (must work in current versions)
+Simplified Architecture: By avoiding OCR, eliminate Chrome 140 WebAssembly/worker compatibility issues
+Performance Focus: Fast processing through direct text extraction rather than image processing
+Specific Detection Categories
+Implement detection for all categories including:
+Names (first, last, nicknames)
+Geographic locations (cities, states, addresses)
+Dates (birth dates, service dates)
+Phone numbers and email addresses
+Social Security Numbers
+Medical record numbers and student IDs
+Educational institutions (schools, districts, universities)
+Assessment scores and evaluation data
+User Interface Requirements
+File upload with drag-and-drop support
+Before/after text comparison
+Export functionality for redacted text
+
+Error handling for unsupported file types
+Generate a complete, production-ready PHI redaction tool that works reliably in modern Chrome browsers by focusing on text-based document processing without OCR dependencies.
+
