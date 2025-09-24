@@ -2,18 +2,12 @@ import * as pdfjsLib from 'pdfjs-dist';
 import { DetectionSettings, ProcessedDocument } from '@/types/document';
 import { PHIDetector } from './phi-detector';
 
-// Configure PDF.js worker with fallback
+// Configure PDF.js to work without worker for maximum compatibility in Replit environment
 function configurePDFWorker() {
-  try {
-    // Use local worker first, fallback to CDN
-    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-      'pdfjs-dist/build/pdf.worker.min.js',
-      import.meta.url
-    ).toString();
-  } catch (error) {
-    console.warn('Failed to load local PDF worker, using CDN fallback:', error);
-    pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.js`;
-  }
+  // Disable worker entirely to avoid external CDN dependency issues
+  // This runs PDF.js on the main thread (slower but more reliable)
+  pdfjsLib.GlobalWorkerOptions.workerSrc = '';
+  console.log('PDF.js configured for main-thread processing (worker disabled)');
 }
 
 // Initialize worker configuration
@@ -149,10 +143,12 @@ export class DocumentProcessor {
         throw new Error('PDF file is empty or corrupted');
       }
 
+      // Configure PDF.js for main-thread processing (no worker)
       const loadingTask = pdfjsLib.getDocument({ 
         data: arrayBuffer,
         disableRange: true,
-        disableStream: true
+        disableStream: true,
+        useSystemFonts: true
       });
       
       const pdf = await loadingTask.promise;
