@@ -54,7 +54,8 @@ interface RedactionQuestionnaireProps {
 }
 
 export function RedactionQuestionnaire({ onComplete }: RedactionQuestionnaireProps) {
-  const [customNames, setCustomNames] = useState('');
+  const [firstNames, setFirstNames] = useState('');
+  const [lastNames, setLastNames] = useState('');
   const [schoolNames, setSchoolNames] = useState('');
   const [teacherNames, setTeacherNames] = useState('');
   const [customTerms, setCustomTerms] = useState('');
@@ -99,11 +100,37 @@ export function RedactionQuestionnaire({ onComplete }: RedactionQuestionnairePro
       .filter(line => line.length > 0);
   };
 
+  // Generate all name combinations from first and last names
+  const generateNameCombinations = (firstNames: string[], lastNames: string[]): string[] => {
+    const combinations: string[] = [];
+    
+    // Add individual first names
+    combinations.push(...firstNames);
+    
+    // Add individual last names  
+    combinations.push(...lastNames);
+    
+    // Add "First Last" combinations
+    for (const first of firstNames) {
+      for (const last of lastNames) {
+        combinations.push(`${first} ${last}`);
+        combinations.push(`${last}, ${first}`); // "Last, First" format
+      }
+    }
+    
+    return combinations;
+  };
+
   const handleComplete = () => {
+    const firstNamesList = parseListInput(firstNames);
+    const lastNamesList = parseListInput(lastNames);
+    
     const settings: DetectionSettings = {
       hipaaCategories: selectedHIPAA,
       ferpaCategories: selectedFERPA,
-      customNames: parseListInput(customNames),
+      firstNames: firstNamesList,
+      lastNames: lastNamesList,
+      customNames: generateNameCombinations(firstNamesList, lastNamesList),
       customTerms: parseListInput(customTerms),
       schoolNames: parseListInput(schoolNames),
       teacherNames: parseListInput(teacherNames),
@@ -164,16 +191,34 @@ export function RedactionQuestionnaire({ onComplete }: RedactionQuestionnairePro
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div>
-            <Label htmlFor="custom-names">Student/Client Names (one per line)</Label>
-            <Textarea
-              id="custom-names"
-              data-testid="textarea-custom-names"
-              placeholder="Charlotte&#10;James&#10;Dr. Smith"
-              value={customNames}
-              onChange={(e) => setCustomNames(e.target.value)}
-              className="mt-1"
-            />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <Label htmlFor="first-names">First Names (one per line)</Label>
+              <Textarea
+                id="first-names"
+                data-testid="textarea-first-names"
+                placeholder="Charlotte&#10;James&#10;Michael"
+                value={firstNames}
+                onChange={(e) => setFirstNames(e.target.value)}
+                className="mt-1"
+              />
+            </div>
+            
+            <div>
+              <Label htmlFor="last-names">Last Names (one per line)</Label>
+              <Textarea
+                id="last-names"
+                data-testid="textarea-last-names"
+                placeholder="McWhorter&#10;Johnson&#10;Smith"
+                value={lastNames}
+                onChange={(e) => setLastNames(e.target.value)}
+                className="mt-1"
+              />
+            </div>
+          </div>
+          
+          <div className="text-sm text-gray-600 dark:text-gray-400">
+            <p>💡 <strong>Auto-generated combinations:</strong> The system will automatically detect all combinations like "Charlotte", "McWhorter", "Charlotte McWhorter", "McWhorter, Charlotte", and their possessive forms.</p>
           </div>
           
           <div>

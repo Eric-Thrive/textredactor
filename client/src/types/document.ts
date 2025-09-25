@@ -44,7 +44,9 @@ export interface DetectionSettings {
   ferpaCategories: Set<FERPACategory>;
   
   // Questionnaire-based exact term matching
-  customNames: string[];           // User-specified names to redact
+  customNames: string[];           // Auto-generated from first/last combinations
+  firstNames: string[];            // Individual first names
+  lastNames: string[];             // Individual last names  
   customTerms: string[];           // Custom terms/phrases to redact
   schoolNames: string[];           // School/institution names
   teacherNames: string[];          // Teacher/staff names

@@ -180,8 +180,14 @@ export class PHIDetector {
     
     // Check built-in assessment terms if preservation is enabled
     if (settings.preserveAssessments) {
-      if (this.assessmentTerms.has(upperText) || 
-          Array.from(this.assessmentTerms).some(term => upperText.includes(term))) {
+      // Check exact match first
+      if (this.assessmentTerms.has(upperText)) {
+        return true;
+      }
+      
+      // Check if the detected text is part of a larger assessment term
+      // This fixes partial matches like "Wechsler Intelligence" being part of "Wechsler Intelligence Scale for Children"
+      if (Array.from(this.assessmentTerms).some(term => term.includes(upperText))) {
         return true;
       }
     }
@@ -229,7 +235,10 @@ export class PHIDetector {
           // Check for word boundaries to avoid partial matches
           const beforeChar = index > 0 ? text[index - 1] : ' ';
           const afterChar = index + searchTerm.length < text.length ? text[index + searchTerm.length] : ' ';
-          const isWordBoundary = /\W/.test(beforeChar) && /\W/.test(afterChar);
+          
+          // For possessive forms, be more lenient with word boundaries
+          const isPossessive = searchTerm.includes("'");
+          const isWordBoundary = /\W/.test(beforeChar) && (/\W/.test(afterChar) || isPossessive);
           
           if (isWordBoundary || searchTerm.length > 3) { // Allow non-word-boundary for longer terms
             // Check for duplicates before adding
