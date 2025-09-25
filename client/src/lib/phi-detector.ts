@@ -2,16 +2,33 @@ import { DetectedItem, PHICategory, FERPACategory, DetectionSettings } from '@/t
 
 export class PHIDetector {
   private patterns: Map<PHICategory | FERPACategory, RegExp[]> = new Map();
+  
+  // Whitelist for assessment terminology and common false positives
+  private assessmentTerms = new Set([
+    'WISC', 'WIAT', 'BRIEF', 'BASC', 'CONNERS', 'CBCL', 'TRF', 'YSR', 'ASRS',
+    'GORT', 'TOWRE', 'WJ', 'KTEA', 'DIBELS', 'RAN', 'RAS', 'CTOPP', 'NEPSY',
+    'Test', 'Scale', 'Assessment', 'Inventory', 'Battery', 'Evaluation', 'Index',
+    'Composite', 'Standard', 'Percentile', 'Score', 'Subtest', 'Form', 'Edition'
+  ]);
 
   constructor() {
     this.initializePatterns();
   }
 
   private initializePatterns() {
-    // HIPAA PHI Patterns
+    // HIPAA PHI Patterns - Enhanced name detection with broader contexts
     this.patterns.set('names', [
       /\b[A-Z][a-z]+\s+[A-Z][a-z]+\b/g, // First Last name pattern
       /\b(?:Mr|Mrs|Ms|Dr|Prof)\.?\s+[A-Z][a-z]+/g, // Title + name
+      // Standalone first names with comprehensive contexts
+      /\b[A-Z][a-z]{2,}(?=\s+(?:was|were|is|are|has|have|had|will|would|could|should|may|might|can)\b)/g, // Action verbs
+      /\b[A-Z][a-z]{2,}(?=\s+(?:lives|works|studies|attends|goes|came|went|said|told|asked|reported)\b)/g, // Activity verbs
+      /\b[A-Z][a-z]{2,}(?='s\s)/g, // Possessive names like "Charlotte's"
+      /\b[A-Z][a-z]{2,}(?=,\s+age\s+\d+)/g, // Names with age: "Charlotte, age 7"
+      /\b[A-Z][a-z]{2,}(?=,\s+(?:who|whom|a|an|the)\b)/g, // Names with descriptors: "James, who lives"
+      /\b[A-Z][a-z]{2,}(?=\.\s*[A-Z])/g, // Names at sentence end: "James. He went"
+      /\b[A-Z][a-z]{2,}(?=,\s*[a-z])/g, // Names with lowercase continuation: "Charlotte, referred"
+      /\b[A-Z][a-z]{2,}(?=\s+and\s+[A-Z][a-z]+)/g, // Names in lists: "Charlotte and James"
     ]);
 
     this.patterns.set('ssn', [
@@ -72,6 +89,13 @@ export class PHIDetector {
     ]);
   }
 
+  // Check if a potential name is actually an assessment term
+  private isAssessmentTerm(text: string): boolean {
+    const upperText = text.toUpperCase();
+    return this.assessmentTerms.has(upperText) || 
+           Array.from(this.assessmentTerms).some(term => upperText.includes(term));
+  }
+
   public detectPHI(text: string, settings: DetectionSettings): DetectedItem[] {
     const detectedItems: DetectedItem[] = [];
     const allCategories = new Set([...Array.from(settings.hipaaCategories), ...Array.from(settings.ferpaCategories)]);
@@ -89,12 +113,19 @@ export class PHIDetector {
             regex.lastIndex++;
           }
 
+          const matchedText = match[0];
+          
+          // Skip assessment terms for name category
+          if (category === 'names' && this.isAssessmentTerm(matchedText)) {
+            continue;
+          }
+
           detectedItems.push({
             type: category,
-            text: match[0],
+            text: matchedText,
             startIndex: match.index,
-            endIndex: match.index + match[0].length,
-            confidence: this.calculateConfidence(category, match[0]),
+            endIndex: match.index + matchedText.length,
+            confidence: this.calculateConfidence(category, matchedText),
           });
         }
       }

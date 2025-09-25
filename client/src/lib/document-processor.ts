@@ -2,11 +2,12 @@ import * as pdfjsLib from 'pdfjs-dist';
 import { DetectionSettings, ProcessedDocument } from '@/types/document';
 import { PHIDetector } from './phi-detector';
 
-// Configure PDF.js to use local worker for optimal performance and reliability
+// Configure PDF.js with comprehensive initialization for optimal text extraction
 function configurePDFWorker() {
   // Use local worker file bundled in public directory
   pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.js';
-  console.log('PDF.js configured with local worker:', pdfjsLib.GlobalWorkerOptions.workerSrc);
+  
+  console.log('PDF.js worker configured with local worker:', pdfjsLib.GlobalWorkerOptions.workerSrc);
 }
 
 // Initialize worker configuration
@@ -142,12 +143,19 @@ export class DocumentProcessor {
         throw new Error('PDF file is empty or corrupted');
       }
 
-      // Configure PDF.js for main-thread processing (no worker)
+      // Enhanced PDF.js configuration for optimal text extraction
       const loadingTask = pdfjsLib.getDocument({ 
         data: arrayBuffer,
         disableRange: true,
         disableStream: true,
-        useSystemFonts: true
+        useSystemFonts: true,
+        // Enhanced character and font support
+        cMapUrl: '/cmaps/',
+        cMapPacked: true,
+        standardFontDataUrl: '/standard_fonts/',
+        // Better text extraction options
+        verbosity: 0, // Reduce console noise
+        isEvalSupported: false // Security measure
       });
       
       const pdf = await loadingTask.promise;
@@ -159,11 +167,57 @@ export class DocumentProcessor {
       onProgress?.(20 + (pageNum / numPages) * 30, `Extracting text from page ${pageNum}/${numPages}...`);
       
       const page = await pdf.getPage(pageNum);
-      const textContent = await page.getTextContent();
       
-      const pageText = textContent.items
-        .map((item: any) => item.str)
-        .join(' ');
+      // Enhanced text extraction with positioning and whitespace normalization
+      const textContent = await page.getTextContent({
+        includeMarkedContent: true,    // Include accessibility markers
+        normalizeWhitespace: true      // Proper spacing
+      });
+      
+      // Process text items with positioning data for better text assembly
+      const textItems = textContent.items.map((item: any) => ({
+        text: item.str || '',
+        x: item.transform ? item.transform[4] : 0,     // X position
+        y: item.transform ? item.transform[5] : 0,     // Y position  
+        width: item.width || 0,
+        height: item.height || 0,
+        hasEOL: item.hasEOL || false  // End of line marker
+      }))
+      // Sort by reading order (top to bottom, left to right)
+      .sort((a, b) => {
+        const yDiff = Math.abs(b.y - a.y);
+        if (yDiff < 5) { // Same line (within 5 units)
+          return a.x - b.x; // Left to right
+        }
+        return b.y - a.y; // Top to bottom
+      })
+      .filter(item => item.text.trim().length > 0); // Remove empty items
+      
+      // Assemble text with proper spacing based on positioning
+      let pageText = '';
+      for (let i = 0; i < textItems.length; i++) {
+        const current = textItems[i];
+        const next = textItems[i + 1];
+        
+        pageText += current.text;
+        
+        // Add appropriate spacing based on positioning
+        if (next) {
+          const xGap = next.x - (current.x + current.width);
+          const yGap = Math.abs(next.y - current.y);
+          
+          if (yGap > 5) { // Different lines
+            pageText += '\n';
+          } else if (xGap > 3) { // Same line, space needed
+            pageText += ' ';
+          }
+        }
+        
+        // Add line break if end-of-line marker present
+        if (current.hasEOL) {
+          pageText += '\n';
+        }
+      }
       
       fullText += pageText + '\n\n';
     }
