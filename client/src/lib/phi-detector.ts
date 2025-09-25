@@ -16,19 +16,28 @@ export class PHIDetector {
   }
 
   private initializePatterns() {
-    // HIPAA PHI Patterns - Enhanced name detection with broader contexts
+    // HIPAA PHI Patterns - Comprehensive name detection (fixed for all contexts)
     this.patterns.set('names', [
       /\b[A-Z][a-z]+\s+[A-Z][a-z]+\b/g, // First Last name pattern
       /\b(?:Mr|Mrs|Ms|Dr|Prof)\.?\s+[A-Z][a-z]+/g, // Title + name
-      // Standalone first names with comprehensive contexts
-      /\b[A-Z][a-z]{2,}(?=\s+(?:was|were|is|are|has|have|had|will|would|could|should|may|might|can)\b)/g, // Action verbs
-      /\b[A-Z][a-z]{2,}(?=\s+(?:lives|works|studies|attends|goes|came|went|said|told|asked|reported)\b)/g, // Activity verbs
-      /\b[A-Z][a-z]{2,}(?='s\s)/g, // Possessive names like "Charlotte's"
-      /\b[A-Z][a-z]{2,}(?=,\s+age\s+\d+)/g, // Names with age: "Charlotte, age 7"
-      /\b[A-Z][a-z]{2,}(?=,\s+(?:who|whom|a|an|the)\b)/g, // Names with descriptors: "James, who lives"
-      /\b[A-Z][a-z]{2,}(?=\.\s*[A-Z])/g, // Names at sentence end: "James. He went"
-      /\b[A-Z][a-z]{2,}(?=,\s*[a-z])/g, // Names with lowercase continuation: "Charlotte, referred"
-      /\b[A-Z][a-z]{2,}(?=\s+and\s+[A-Z][a-z]+)/g, // Names in lists: "Charlotte and James"
+      
+      // FIXED: Possessive forms (catch ALL possessive cases)
+      /\b[A-Z][a-z]{2,}(?='s\b)/g, // "Charlotte's eligibility", "Charlotte's educational", etc.
+      
+      // EXPANDED: Common verbs and actions (comprehensive coverage)
+      /\b[A-Z][a-z]{2,}(?=\s+(?:was|were|is|are|has|have|had|will|would|could|should|may|might|can|does|did|goes|went|came|said|told|asked|reported|showed|demonstrated|displayed|presented|reflected|struggled|shared|expressed|noted|enjoys|lives|works|studies|attends|completed|received|participated|required|demonstrated|possesses)\b)/g,
+      
+      // Punctuation and descriptive contexts
+      /\b[A-Z][a-z]{2,}(?=,\s+age\s+\d+)/g, // "Charlotte, age 7"
+      /\b[A-Z][a-z]{2,}(?=,\s+(?:who|whom|a|an|the|which)\b)/g, // "James, who lives"
+      /\b[A-Z][a-z]{2,}(?=\.\s*[A-Z])/g, // "Charlotte. She went"
+      /\b[A-Z][a-z]{2,}(?=,\s*[a-z])/g, // "Charlotte, referred"
+      /\b[A-Z][a-z]{2,}(?=\s+and\s+[A-Z][a-z]+)/g, // "Charlotte and James"
+      
+      // NEW: Broader contextual patterns
+      /\b[A-Z][a-z]{2,}(?=\s+(?:also|often|sometimes|usually|typically|likely|currently|recently|previously)\b)/g, // Adverb contexts
+      /\b[A-Z][a-z]{2,}(?=\s+(?:during|throughout|within|beyond|despite|through|with|without)\b)/g, // Preposition contexts
+      /\b[A-Z][a-z]{2,}(?=\s+(?:took|takes|taking|given|gives|giving)\b)/g, // Assessment contexts
     ]);
 
     this.patterns.set('ssn', [
