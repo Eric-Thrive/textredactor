@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { Shield, Lock, GraduationCap } from 'lucide-react';
+import { Shield, Lock, GraduationCap, ArrowLeft } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { RedactionQuestionnaire } from '@/components/redaction-questionnaire';
 import { FileUpload } from '@/components/file-upload';
 import { DetectionSettingsComponent } from '@/components/detection-settings';
 import { DocumentComparison } from '@/components/document-comparison';
@@ -20,6 +22,14 @@ export default function Home() {
   const [detectionSettings, setDetectionSettings] = useState<DetectionSettings>({
     hipaaCategories: new Set<PHICategory>(['names', 'addresses', 'dates', 'phone', 'email', 'ssn', 'medical']),
     ferpaCategories: new Set<FERPACategory>(['student-id', 'institutions', 'grades', 'parent-info']),
+    customNames: [],
+    customTerms: [],
+    schoolNames: [],
+    teacherNames: [],
+    preserveAssessments: true,
+    customWhitelist: [],
+    caseSensitive: false,
+    questionnaireCompleted: false,
   });
 
   const { toast } = useToast();
@@ -38,6 +48,21 @@ export default function Home() {
   };
 
   const handleFileRemove = () => {
+    setSelectedFile(null);
+    setProcessedDocument(null);
+    setError(null);
+  };
+
+  const handleQuestionnaireComplete = (newSettings: DetectionSettings) => {
+    setDetectionSettings(newSettings);
+    toast({
+      title: "Configuration Complete",
+      description: "Your redaction settings have been saved. You can now upload documents for processing.",
+    });
+  };
+
+  const handleBackToQuestionnaire = () => {
+    setDetectionSettings(prev => ({ ...prev, questionnaireCompleted: false }));
     setSelectedFile(null);
     setProcessedDocument(null);
     setError(null);
@@ -125,41 +150,73 @@ export default function Home() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* File Upload Section */}
-        <section className="mb-8">
-          <FileUpload
-            onFileSelect={handleFileSelect}
-            onFileRemove={handleFileRemove}
-            onError={handleFileError}
-            selectedFile={selectedFile}
-            processingStatus={processingStatus}
-            error={error}
-          />
-        </section>
+        {!detectionSettings.questionnaireCompleted ? (
+          /* Questionnaire Phase */
+          <RedactionQuestionnaire onComplete={handleQuestionnaireComplete} />
+        ) : (
+          /* Main Application Phase */
+          <>
+            {/* Configuration Header */}
+            <div className="mb-6 p-4 bg-green-50 dark:bg-green-950 rounded-lg border border-green-200 dark:border-green-800">
+              <div className="flex justify-between items-center">
+                <div className="flex items-center gap-2">
+                  <Shield className="h-5 w-5 text-green-600" />
+                  <span className="font-medium text-green-800 dark:text-green-200">
+                    Configuration Complete
+                  </span>
+                </div>
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={handleBackToQuestionnaire}
+                  data-testid="button-back-to-questionnaire"
+                >
+                  <ArrowLeft className="h-4 w-4 mr-2" />
+                  Modify Settings
+                </Button>
+              </div>
+              <p className="text-sm text-green-700 dark:text-green-300 mt-1">
+                {detectionSettings.customNames.length + detectionSettings.teacherNames.length} names, {detectionSettings.schoolNames.length} schools configured
+              </p>
+            </div>
 
-        {/* Detection Settings Section */}
-        <section className="mb-8">
-          <DetectionSettingsComponent
-            settings={detectionSettings}
-            onSettingsChange={setDetectionSettings}
-            onStartProcessing={handleStartProcessing}
-            canProcess={!!canProcess}
-            isProcessing={processingStatus.isProcessing}
-          />
-        </section>
+            {/* File Upload Section */}
+            <section className="mb-8">
+              <FileUpload
+                onFileSelect={handleFileSelect}
+                onFileRemove={handleFileRemove}
+                onError={handleFileError}
+                selectedFile={selectedFile}
+                processingStatus={processingStatus}
+                error={error}
+              />
+            </section>
 
-        {/* Document Comparison Section */}
-        {processedDocument && (
-          <section className="mb-8">
-            <DocumentComparison document={processedDocument} />
-          </section>
-        )}
+            {/* Detection Settings Section */}
+            <section className="mb-8">
+              <DetectionSettingsComponent
+                settings={detectionSettings}
+                onSettingsChange={setDetectionSettings}
+                onStartProcessing={handleStartProcessing}
+                canProcess={!!canProcess}
+                isProcessing={processingStatus.isProcessing}
+              />
+            </section>
 
-        {/* Export Section */}
-        {processedDocument && (
-          <section className="mb-8">
-            <ExportSection document={processedDocument} />
-          </section>
+            {/* Document Comparison Section */}
+            {processedDocument && (
+              <section className="mb-8">
+                <DocumentComparison document={processedDocument} />
+              </section>
+            )}
+
+            {/* Export Section */}
+            {processedDocument && (
+              <section className="mb-8">
+                <ExportSection document={processedDocument} />
+              </section>
+            )}
+          </>
         )}
       </main>
 

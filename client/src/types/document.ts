@@ -39,8 +39,23 @@ export type FERPACategory =
   | 'parent-info';
 
 export interface DetectionSettings {
+  // Traditional category-based detection
   hipaaCategories: Set<PHICategory>;
   ferpaCategories: Set<FERPACategory>;
+  
+  // Questionnaire-based exact term matching
+  customNames: string[];           // User-specified names to redact
+  customTerms: string[];           // Custom terms/phrases to redact
+  schoolNames: string[];           // School/institution names
+  teacherNames: string[];          // Teacher/staff names
+  
+  // Advanced configuration
+  preserveAssessments: boolean;    // Preserve all assessment test terminology
+  customWhitelist: string[];       // Additional terms to preserve
+  caseSensitive: boolean;          // Case-sensitive matching option
+  
+  // Questionnaire completion status
+  questionnaireCompleted: boolean;
 }
 
 export interface DetectionSummary {

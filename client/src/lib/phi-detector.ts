@@ -98,15 +98,96 @@ export class PHIDetector {
     ]);
   }
 
-  // Check if a potential name is actually an assessment term
-  private isAssessmentTerm(text: string): boolean {
+  // Check if a potential detection should be preserved (whitelisted)
+  private isWhitelistedTerm(text: string, settings: DetectionSettings): boolean {
     const upperText = text.toUpperCase();
-    return this.assessmentTerms.has(upperText) || 
-           Array.from(this.assessmentTerms).some(term => upperText.includes(term));
+    
+    // Check built-in assessment terms if preservation is enabled
+    if (settings.preserveAssessments) {
+      if (this.assessmentTerms.has(upperText) || 
+          Array.from(this.assessmentTerms).some(term => upperText.includes(term))) {
+        return true;
+      }
+    }
+    
+    // Check custom whitelist
+    if (settings.customWhitelist.length > 0) {
+      const compareText = settings.caseSensitive ? text : upperText;
+      return settings.customWhitelist.some(term => {
+        const compareTerm = settings.caseSensitive ? term : term.toUpperCase();
+        return compareText.includes(compareTerm);
+      });
+    }
+    
+    return false;
   }
 
+  // Exact term matching for questionnaire-specified terms
+  private detectExactTerms(text: string, terms: string[], category: PHICategory | FERPACategory, settings: DetectionSettings): DetectedItem[] {
+    const detectedItems: DetectedItem[] = [];
+    
+    for (const term of terms) {
+      if (!term.trim()) continue;
+      
+      const searchText = settings.caseSensitive ? text : text.toLowerCase();
+      const searchTerm = settings.caseSensitive ? term : term.toLowerCase();
+      
+      let startIndex = 0;
+      while (true) {
+        const index = searchText.indexOf(searchTerm, startIndex);
+        if (index === -1) break;
+        
+        // Get the actual matched text from original text
+        const actualMatch = text.substring(index, index + searchTerm.length);
+        
+        // Skip if whitelisted
+        if (this.isWhitelistedTerm(actualMatch, settings)) {
+          startIndex = index + 1;
+          continue;
+        }
+        
+        // Check for word boundaries to avoid partial matches
+        const beforeChar = index > 0 ? text[index - 1] : ' ';
+        const afterChar = index + searchTerm.length < text.length ? text[index + searchTerm.length] : ' ';
+        const isWordBoundary = /\W/.test(beforeChar) && /\W/.test(afterChar);
+        
+        if (isWordBoundary || searchTerm.length > 3) { // Allow non-word-boundary for longer terms
+          detectedItems.push({
+            type: category,
+            text: actualMatch,
+            startIndex: index,
+            endIndex: index + actualMatch.length,
+            confidence: 0.95, // High confidence for exact matches
+          });
+        }
+        
+        startIndex = index + 1;
+      }
+    }
+    
+    return detectedItems;
+  }
+
+  // Enhanced detectPHI with questionnaire-based detection
   public detectPHI(text: string, settings: DetectionSettings): DetectedItem[] {
     const detectedItems: DetectedItem[] = [];
+    
+    // 1. EXACT TERM MATCHING (Highest Priority)
+    if (settings.questionnaireCompleted) {
+      // Custom names
+      detectedItems.push(...this.detectExactTerms(text, settings.customNames, 'names', settings));
+      
+      // Teacher names
+      detectedItems.push(...this.detectExactTerms(text, settings.teacherNames, 'names', settings));
+      
+      // School names
+      detectedItems.push(...this.detectExactTerms(text, settings.schoolNames, 'institutions', settings));
+      
+      // Custom terms
+      detectedItems.push(...this.detectExactTerms(text, settings.customTerms, 'other', settings));
+    }
+    
+    // 2. PATTERN-BASED DETECTION (Traditional approach)
     const allCategories = new Set([...Array.from(settings.hipaaCategories), ...Array.from(settings.ferpaCategories)]);
 
     for (const category of Array.from(allCategories)) {
@@ -124,8 +205,8 @@ export class PHIDetector {
 
           const matchedText = match[0];
           
-          // Skip assessment terms for name category
-          if (category === 'names' && this.isAssessmentTerm(matchedText)) {
+          // Skip if whitelisted
+          if (this.isWhitelistedTerm(matchedText, settings)) {
             continue;
           }
 
@@ -140,7 +221,7 @@ export class PHIDetector {
       }
     }
 
-    // Sort by start index and remove overlaps
+    // 3. SORT, DEDUPLICATE AND REMOVE OVERLAPS
     return this.removeOverlaps(detectedItems.sort((a, b) => a.startIndex - b.startIndex));
   }
 
