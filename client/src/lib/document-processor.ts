@@ -2,12 +2,11 @@ import * as pdfjsLib from 'pdfjs-dist';
 import { DetectionSettings, ProcessedDocument } from '@/types/document';
 import { PHIDetector } from './phi-detector';
 
-// Configure PDF.js to work without worker for maximum compatibility in Replit environment
+// Configure PDF.js to use local worker for optimal performance and reliability
 function configurePDFWorker() {
-  // Disable worker entirely to avoid external CDN dependency issues
-  // This runs PDF.js on the main thread (slower but more reliable)
-  pdfjsLib.GlobalWorkerOptions.workerSrc = '';
-  console.log('PDF.js configured for main-thread processing (worker disabled)');
+  // Use local worker file bundled in public directory
+  pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.js';
+  console.log('PDF.js configured with local worker:', pdfjsLib.GlobalWorkerOptions.workerSrc);
 }
 
 // Initialize worker configuration
