@@ -5,10 +5,86 @@ export class PHIDetector {
   
   // Whitelist for assessment terminology and common false positives
   private assessmentTerms = new Set([
+    // Abbreviations (existing)
     'WISC', 'WIAT', 'BRIEF', 'BASC', 'CONNERS', 'CBCL', 'TRF', 'YSR', 'ASRS',
     'GORT', 'TOWRE', 'WJ', 'KTEA', 'DIBELS', 'RAN', 'RAS', 'CTOPP', 'NEPSY',
+    
+    // Full test names - Wechsler Intelligence Series
+    'WECHSLER INTELLIGENCE SCALE FOR CHILDREN',
+    'WECHSLER INTELLIGENCE SCALE FOR CHILDREN - FIFTH EDITION',
+    'WECHSLER INTELLIGENCE SCALE FOR CHILDREN FIFTH EDITION',
+    'WECHSLER INDIVIDUAL ACHIEVEMENT TEST',
+    'WECHSLER INDIVIDUAL ACHIEVEMENT TEST - FOURTH EDITION',
+    'WECHSLER INDIVIDUAL ACHIEVEMENT TEST FOURTH EDITION',
+    'WECHSLER ADULT INTELLIGENCE SCALE',
+    'WECHSLER MEMORY SCALE',
+    'WECHSLER PRESCHOOL AND PRIMARY SCALE OF INTELLIGENCE',
+    
+    // Behavior Rating and Executive Function
+    'BEHAVIOR RATING INVENTORY OF EXECUTIVE FUNCTION',
+    'BEHAVIOR ASSESSMENT SYSTEM FOR CHILDREN',
+    'BEHAVIOR ASSESSMENT SYSTEM FOR CHILDREN - THIRD EDITION',
+    'CHILD BEHAVIOR CHECKLIST',
+    'TEACHER REPORT FORM',
+    'YOUTH SELF REPORT',
+    'CONNERS RATING SCALES',
+    'CONNERS COMPREHENSIVE BEHAVIOR RATING SCALES',
+    'CONNERS ADULT ADHD RATING SCALES',
+    
+    // Academic Achievement Tests
+    'KAUFMAN TEST OF EDUCATIONAL ACHIEVEMENT',
+    'WOODCOCK-JOHNSON TESTS OF ACHIEVEMENT',
+    'WOODCOCK-JOHNSON TESTS OF COGNITIVE ABILITIES',
+    'WIDE RANGE ACHIEVEMENT TEST',
+    'PEABODY INDIVIDUAL ACHIEVEMENT TEST',
+    'DYNAMIC INDICATORS OF BASIC EARLY LITERACY SKILLS',
+    'TEST OF WORD READING EFFICIENCY',
+    'GRAY ORAL READING TESTS',
+    'COMPREHENSIVE TEST OF PHONOLOGICAL PROCESSING',
+    
+    // Neuropsychological and Developmental
+    'NEPSY DEVELOPMENTAL NEUROPSYCHOLOGICAL ASSESSMENT',
+    'DIFFERENTIAL ABILITY SCALES',
+    'STANFORD-BINET INTELLIGENCE SCALES',
+    'KAUFMAN ASSESSMENT BATTERY FOR CHILDREN',
+    'REYNOLDS INTELLECTUAL ASSESSMENT SCALES',
+    'COGNITIVE ASSESSMENT SYSTEM',
+    'UNIVERSAL NONVERBAL INTELLIGENCE TEST',
+    
+    // Autism and Social Skills
+    'AUTISM DIAGNOSTIC OBSERVATION SCHEDULE',
+    'CHILDHOOD AUTISM RATING SCALE',
+    'GILLIAM AUTISM RATING SCALE',
+    'SOCIAL SKILLS IMPROVEMENT SYSTEM',
+    'VINELAND ADAPTIVE BEHAVIOR SCALES',
+    'ADAPTIVE BEHAVIOR ASSESSMENT SYSTEM',
+    
+    // Speech and Language
+    'CLINICAL EVALUATION OF LANGUAGE FUNDAMENTALS',
+    'PEABODY PICTURE VOCABULARY TEST',
+    'EXPRESSIVE VOCABULARY TEST',
+    'TEST OF LANGUAGE DEVELOPMENT',
+    'COMPREHENSIVE ASSESSMENT OF SPOKEN LANGUAGE',
+    'ORAL AND WRITTEN LANGUAGE SCALES',
+    
+    // Motor and Sensory
+    'BEERY-BUKTENICA DEVELOPMENTAL TEST OF VISUAL-MOTOR INTEGRATION',
+    'BRUININKS-OSERETSKY TEST OF MOTOR PROFICIENCY',
+    'SENSORY PROCESSING MEASURE',
+    'SENSORY PROFILE',
+    
+    // Emotional and Personality
+    'BECK DEPRESSION INVENTORY',
+    'BECK ANXIETY INVENTORY',
+    'PERSONALITY ASSESSMENT INVENTORY',
+    'MINNESOTA MULTIPHASIC PERSONALITY INVENTORY',
+    'CHILDREN\'S DEPRESSION INVENTORY',
+    'REVISED CHILDREN\'S ANXIETY AND DEPRESSION SCALE',
+    
+    // Generic assessment terms
     'Test', 'Scale', 'Assessment', 'Inventory', 'Battery', 'Evaluation', 'Index',
-    'Composite', 'Standard', 'Percentile', 'Score', 'Subtest', 'Form', 'Edition'
+    'Composite', 'Standard', 'Percentile', 'Score', 'Subtest', 'Form', 'Edition',
+    'Protocol', 'Administration', 'Screening', 'Instrument', 'Measure', 'Profile'
   ]);
 
   constructor() {
@@ -129,43 +205,72 @@ export class PHIDetector {
     for (const term of terms) {
       if (!term.trim()) continue;
       
-      const searchText = settings.caseSensitive ? text : text.toLowerCase();
-      const searchTerm = settings.caseSensitive ? term : term.toLowerCase();
+      // Generate possessive variants for the term
+      const variants = this.generatePossessiveVariants(term);
       
-      let startIndex = 0;
-      while (true) {
-        const index = searchText.indexOf(searchTerm, startIndex);
-        if (index === -1) break;
+      for (const variant of variants) {
+        const searchText = settings.caseSensitive ? text : text.toLowerCase();
+        const searchTerm = settings.caseSensitive ? variant : variant.toLowerCase();
         
-        // Get the actual matched text from original text
-        const actualMatch = text.substring(index, index + searchTerm.length);
-        
-        // Skip if whitelisted
-        if (this.isWhitelistedTerm(actualMatch, settings)) {
+        let startIndex = 0;
+        while (true) {
+          const index = searchText.indexOf(searchTerm, startIndex);
+          if (index === -1) break;
+          
+          // Get the actual matched text from original text
+          const actualMatch = text.substring(index, index + searchTerm.length);
+          
+          // Skip if whitelisted
+          if (this.isWhitelistedTerm(actualMatch, settings)) {
+            startIndex = index + 1;
+            continue;
+          }
+          
+          // Check for word boundaries to avoid partial matches
+          const beforeChar = index > 0 ? text[index - 1] : ' ';
+          const afterChar = index + searchTerm.length < text.length ? text[index + searchTerm.length] : ' ';
+          const isWordBoundary = /\W/.test(beforeChar) && /\W/.test(afterChar);
+          
+          if (isWordBoundary || searchTerm.length > 3) { // Allow non-word-boundary for longer terms
+            // Check for duplicates before adding
+            const isDuplicate = detectedItems.some(item => 
+              item.startIndex <= index && item.endIndex >= index + actualMatch.length
+            );
+            
+            if (!isDuplicate) {
+              detectedItems.push({
+                type: category,
+                text: actualMatch,
+                startIndex: index,
+                endIndex: index + actualMatch.length,
+                confidence: 0.95, // High confidence for exact matches
+              });
+            }
+          }
+          
           startIndex = index + 1;
-          continue;
         }
-        
-        // Check for word boundaries to avoid partial matches
-        const beforeChar = index > 0 ? text[index - 1] : ' ';
-        const afterChar = index + searchTerm.length < text.length ? text[index + searchTerm.length] : ' ';
-        const isWordBoundary = /\W/.test(beforeChar) && /\W/.test(afterChar);
-        
-        if (isWordBoundary || searchTerm.length > 3) { // Allow non-word-boundary for longer terms
-          detectedItems.push({
-            type: category,
-            text: actualMatch,
-            startIndex: index,
-            endIndex: index + actualMatch.length,
-            confidence: 0.95, // High confidence for exact matches
-          });
-        }
-        
-        startIndex = index + 1;
       }
     }
     
     return detectedItems;
+  }
+
+  // Generate possessive variants for exact term matching
+  private generatePossessiveVariants(term: string): string[] {
+    const variants = [term]; // Include original term
+    
+    // Add possessive forms for all terms
+    variants.push(term + "'s");  // Standard possessive (Charlotte's)
+    variants.push(term + "'s");  // Alternative apostrophe (Charlotte's)  
+    variants.push(term + "'");   // Simple apostrophe possessive (James')
+    
+    // Add "s'" for terms that don't already end with 's'
+    if (!term.toLowerCase().endsWith('s')) {
+      variants.push(term + "s'");  // Plural possessive (Students')
+    }
+    
+    return variants;
   }
 
   // Enhanced detectPHI with questionnaire-based detection
