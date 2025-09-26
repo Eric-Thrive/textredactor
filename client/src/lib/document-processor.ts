@@ -206,8 +206,8 @@ export class DocumentProcessor {
         if (nextRow) {
           const yGap = Math.abs(nextRow[0].y - row[0].y);
           
-          // Larger gaps indicate section breaks or table spacing
-          if (yGap > 15) {
+          // Only add double line breaks for very large gaps (major sections)
+          if (yGap > 40) {
             pageText += '\n\n';
           } else {
             pageText += '\n';
@@ -322,14 +322,14 @@ export class DocumentProcessor {
         const xGap = next.x - (current.x + current.width);
         
         // Determine appropriate spacing based on gap size
-        if (xGap > 50) {
-          // Large gap suggests table columns - use multiple spaces/tabs
-          result += '\t\t';
-        } else if (xGap > 20) {
-          // Medium gap - single tab
-          result += '\t';
-        } else if (xGap > 5) {
-          // Small gap - multiple spaces
+        if (xGap > 100) {
+          // Very large gap - likely table columns
+          result += '   ';  // Use spaces instead of tabs
+        } else if (xGap > 30) {
+          // Medium gap - some spacing needed
+          result += '  ';
+        } else if (xGap > 8) {
+          // Small gap - minimal spacing
           result += '  ';
         } else if (xGap > 0) {
           // Tiny gap - single space
