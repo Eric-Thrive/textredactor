@@ -101,7 +101,8 @@ export class DocumentProcessor {
 
       onProgress?.(90, 'Improving text formatting...');
       
-      // Apply paragraph flow improvements to the redacted text
+      // Apply paragraph flow improvements to both original and redacted text
+      const formattedOriginalText = this.improveTextFormatting(extractedText);
       const formattedRedactedText = this.improveTextFormatting(redactedText);
 
       onProgress?.(100, 'Processing complete');
@@ -110,7 +111,7 @@ export class DocumentProcessor {
         fileName: file.name,
         fileSize: file.size,
         fileType: file.type,
-        originalText: extractedText,
+        originalText: formattedOriginalText,
         redactedText: formattedRedactedText,
         detectedItems,
       };
@@ -400,32 +401,35 @@ export class DocumentProcessor {
   // Apply formatting improvements to text after redaction
   private improveTextFormatting(text: string): string {
     // Split into lines and process paragraph flow
-    const lines = text.split('\n');
+    const lines = text.split('\n').map(line => line.trim()).filter(line => line.length > 0);
     const result: string[] = [];
     
-    for (let i = 0; i < lines.length; i++) {
-      const currentLine = lines[i].trim();
-      const nextLine = lines[i + 1]?.trim() || '';
+    let i = 0;
+    while (i < lines.length) {
+      let currentLine = lines[i];
       
-      if (!currentLine) {
-        // Empty line - preserve as paragraph break
-        if (result.length > 0 && result[result.length - 1] !== '') {
-          result.push('');
+      // Look ahead and join lines that should be in the same paragraph
+      while (i + 1 < lines.length) {
+        const nextLine = lines[i + 1];
+        
+        // Check if we should break paragraph or continue joining
+        if (this.shouldBreakParagraphSimple(currentLine, nextLine)) {
+          break; // Start new paragraph
         }
-        continue;
+        
+        // Join the lines with a space
+        currentLine += ' ' + nextLine;
+        i++; // Skip the next line since we've consumed it
       }
       
-      // Check if we should join with next line
-      if (nextLine && !this.shouldBreakParagraphSimple(currentLine, nextLine)) {
-        // Join with next line using space
-        result.push(currentLine);
-      } else {
-        // Add current line and prepare for break
-        result.push(currentLine);
-        if (nextLine && this.isNewParagraphStart(nextLine)) {
-          result.push(''); // Add paragraph break
-        }
+      result.push(currentLine);
+      
+      // Add paragraph break if next line (if exists) starts a new paragraph
+      if (i + 1 < lines.length && this.isNewParagraphStart(lines[i + 1])) {
+        result.push(''); // Empty line for paragraph break
       }
+      
+      i++;
     }
     
     return result.join('\n');

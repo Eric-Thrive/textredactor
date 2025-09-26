@@ -260,21 +260,63 @@ export class PHIDetector {
     return detectedItems;
   }
 
-  // Generate possessive variants for exact term matching
+  // Generate possessive variants for exact term matching with regex patterns
   private generatePossessiveVariants(term: string): string[] {
     const variants = [term]; // Include original term
     
-    // Add possessive forms for all terms
-    variants.push(term + "'s");  // Standard possessive (Charlotte's)
-    variants.push(term + "'s");  // Alternative apostrophe (Charlotte's)  
-    variants.push(term + "'");   // Simple apostrophe possessive (James')
+    // Use a comprehensive approach - check for possessive patterns using regex
+    // This will be handled in detectExactTerms with pattern matching
+    return variants;
+  }
+  
+  // Enhanced exact term detection with possessive pattern matching
+  private detectExactTermsWithPossessives(text: string, terms: string[], category: PHICategory | FERPACategory, settings: DetectionSettings): DetectedItem[] {
+    const detectedItems: DetectedItem[] = [];
     
-    // Add "s'" for terms that don't already end with 's'
-    if (!term.toLowerCase().endsWith('s')) {
-      variants.push(term + "s'");  // Plural possessive (Students')
+    for (const term of terms) {
+      if (!term.trim()) continue;
+      
+      // Create a regex pattern that matches the term with optional possessive suffixes
+      // This handles all types of apostrophes: straight, curly left, curly right
+      const escapedTerm = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const possessivePattern = new RegExp(
+        `\\b${escapedTerm}(?:['']s?)?\\b`,
+        settings.caseSensitive ? 'g' : 'gi'
+      );
+      
+      
+      let match: RegExpExecArray | null;
+      while ((match = possessivePattern.exec(text)) !== null) {
+        // Avoid infinite loops with global patterns
+        if (match.index === possessivePattern.lastIndex) {
+          possessivePattern.lastIndex++;
+        }
+        
+        const matchedText = match[0];
+        
+        // Skip if whitelisted
+        if (this.isWhitelistedTerm(matchedText, settings)) {
+          continue;
+        }
+        
+        // Check for duplicates before adding
+        const isDuplicate = detectedItems.some(item => 
+          item.startIndex <= match!.index && item.endIndex >= match!.index + matchedText.length
+        );
+        
+        if (!isDuplicate) {
+          detectedItems.push({
+            type: category,
+            text: matchedText,
+            startIndex: match.index,
+            endIndex: match.index + matchedText.length,
+            confidence: 0.95, // High confidence for exact matches
+          });
+        }
+      }
     }
     
-    return variants;
+    return detectedItems;
   }
 
   // Enhanced detectPHI with questionnaire-based detection
@@ -283,17 +325,17 @@ export class PHIDetector {
     
     // 1. EXACT TERM MATCHING (Highest Priority)
     if (settings.questionnaireCompleted) {
-      // Custom names
-      detectedItems.push(...this.detectExactTerms(text, settings.customNames, 'names', settings));
+      // Custom names with possessive handling
+      detectedItems.push(...this.detectExactTermsWithPossessives(text, settings.customNames, 'names', settings));
       
-      // Teacher names
-      detectedItems.push(...this.detectExactTerms(text, settings.teacherNames, 'names', settings));
+      // Teacher names with possessive handling
+      detectedItems.push(...this.detectExactTermsWithPossessives(text, settings.teacherNames, 'names', settings));
       
-      // School names
-      detectedItems.push(...this.detectExactTerms(text, settings.schoolNames, 'institutions', settings));
+      // School names with possessive handling
+      detectedItems.push(...this.detectExactTermsWithPossessives(text, settings.schoolNames, 'institutions', settings));
       
-      // Custom terms
-      detectedItems.push(...this.detectExactTerms(text, settings.customTerms, 'other', settings));
+      // Custom terms with possessive handling
+      detectedItems.push(...this.detectExactTermsWithPossessives(text, settings.customTerms, 'other', settings));
     }
     
     // 2. PATTERN-BASED DETECTION (Traditional approach)
@@ -358,13 +400,34 @@ export class PHIDetector {
     const result: DetectedItem[] = [];
     
     for (const item of items) {
-      const hasOverlap = result.some(existing => 
+      // Check for overlaps with existing items
+      const overlapping = result.filter(existing => 
         (item.startIndex >= existing.startIndex && item.startIndex < existing.endIndex) ||
-        (item.endIndex > existing.startIndex && item.endIndex <= existing.endIndex)
+        (item.endIndex > existing.startIndex && item.endIndex <= existing.endIndex) ||
+        (existing.startIndex >= item.startIndex && existing.startIndex < item.endIndex) ||
+        (existing.endIndex > item.startIndex && existing.endIndex <= item.endIndex)
       );
       
-      if (!hasOverlap) {
+      if (overlapping.length === 0) {
+        // No overlap - add the item
         result.push(item);
+      } else {
+        // There's an overlap - keep the longer match (prefer possessives)
+        const currentLength = item.endIndex - item.startIndex;
+        const shouldReplace = overlapping.every(existing => {
+          const existingLength = existing.endIndex - existing.startIndex;
+          return currentLength > existingLength; // Current item is longer
+        });
+        
+        if (shouldReplace) {
+          // Remove all overlapping shorter items and add the current longer item
+          overlapping.forEach(existing => {
+            const index = result.indexOf(existing);
+            if (index > -1) result.splice(index, 1);
+          });
+          result.push(item);
+        }
+        // If current item is shorter or equal, it gets discarded (do nothing)
       }
     }
     
