@@ -99,6 +99,11 @@ export class DocumentProcessor {
 
       const redactedText = this.phiDetector.redactText(extractedText, detectedItems);
 
+      onProgress?.(90, 'Improving text formatting...');
+      
+      // Apply paragraph flow improvements to the redacted text
+      const formattedRedactedText = this.improveTextFormatting(redactedText);
+
       onProgress?.(100, 'Processing complete');
 
       return {
@@ -106,7 +111,7 @@ export class DocumentProcessor {
         fileSize: file.size,
         fileType: file.type,
         originalText: extractedText,
-        redactedText,
+        redactedText: formattedRedactedText,
         detectedItems,
       };
     } catch (error) {
@@ -173,45 +178,48 @@ export class DocumentProcessor {
         includeMarkedContent: true    // Include accessibility markers
       });
       
-      // Process text items with enhanced positioning data for better formatting preservation
+      // Process text items with basic positioning for proper text assembly
       const textItems = textContent.items.map((item: any) => ({
         text: item.str || '',
         x: item.transform ? item.transform[4] : 0,     // X position
         y: item.transform ? item.transform[5] : 0,     // Y position  
         width: item.width || 0,
         height: item.height || 0,
-        hasEOL: item.hasEOL || false,  // End of line marker
-        fontName: item.fontName || '',
-        fontSize: item.transform ? item.transform[0] : 0
+        hasEOL: item.hasEOL || false
       }))
+      // Sort by reading order (top to bottom, left to right)
+      .sort((a, b) => {
+        const yDiff = Math.abs(b.y - a.y);
+        if (yDiff < 5) { // Same line (within 5 units)
+          return a.x - b.x; // Left to right
+        }
+        return b.y - a.y; // Top to bottom
+      })
       .filter(item => item.text.trim().length > 0); // Remove empty items
-
-      // Group items by approximate Y position (rows)
-      const rows = this.groupTextItemsByRows(textItems);
       
-      // Assemble text with enhanced formatting preservation
+      // Assemble text with basic spacing - formatting will be applied post-redaction
       let pageText = '';
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
-        const nextRow = rows[i + 1];
+      for (let i = 0; i < textItems.length; i++) {
+        const current = textItems[i];
+        const next = textItems[i + 1];
         
-        // Sort items in row by X position (left to right)
-        row.sort((a: any, b: any) => a.x - b.x);
+        pageText += current.text;
         
-        // Format the row with proper spacing
-        const rowText = this.formatRowWithTabularSpacing(row);
-        pageText += rowText;
-        
-        // Add appropriate line breaks between rows
-        if (nextRow) {
-          const yGap = Math.abs(nextRow[0].y - row[0].y);
+        // Add appropriate spacing based on positioning
+        if (next) {
+          const xGap = next.x - (current.x + current.width);
+          const yGap = Math.abs(next.y - current.y);
           
-          // Only add double line breaks for very large gaps (major sections)
-          if (yGap > 40) {
-            pageText += '\n\n';
-          } else {
+          if (yGap > 5) { // Different lines
             pageText += '\n';
+          } else if (xGap > 8) { // Same line, space needed
+            pageText += ' ';
           }
+        }
+        
+        // Add line break if end-of-line marker present
+        if (current.hasEOL) {
+          pageText += '\n';
         }
       }
       
@@ -340,5 +348,115 @@ export class DocumentProcessor {
     }
     
     return result;
+  }
+
+  // Helper method to determine if a paragraph break should occur
+  private shouldBreakParagraph(currentText: string, nextText: string, yGap: number): boolean {
+    // Always break for large Y gaps (different sections)
+    if (yGap > 35) {
+      return true;
+    }
+    
+    // Check for section headers (all caps, short lines)
+    if (nextText.length < 60 && nextText === nextText.toUpperCase() && 
+        !nextText.match(/^[A-Z]{1,5}[-\d]*$/) && // Not abbreviations like WISC-V
+        nextText.match(/^[A-Z\s]+$/)) {
+      return true;
+    }
+    
+    // Break if current line ends with sentence punctuation and has reasonable length
+    const endsWithSentence = /[.!?]\s*$/.test(currentText);
+    const currentIsReasonableLength = currentText.length > 40;
+    
+    // Break if next line starts with capital and looks like new sentence
+    const startsWithCapital = /^[A-Z]/.test(nextText);
+    const looksLikeNewSentence = startsWithCapital && nextText.length > 30;
+    
+    // If current ends with sentence AND next looks like new sentence AND reasonable gap
+    if (endsWithSentence && looksLikeNewSentence && yGap > 12) {
+      return true;
+    }
+    
+    // Check for numbered lists or bullet points
+    if (nextText.match(/^\d+\./) || nextText.match(/^[•·\-]\s/)) {
+      return true;
+    }
+    
+    // Break if next line starts with common paragraph starters
+    const paragraphStarters = /^(During|At|In|Additionally|However|Furthermore|Meanwhile|Subsequently|Upon|Given|Based on)/;
+    if (paragraphStarters.test(nextText) && yGap > 8) {
+      return true;
+    }
+    
+    // Break if current line is very short (likely end of paragraph)
+    if (currentText.length < 60 && endsWithSentence && yGap > 8) {
+      return true;
+    }
+    
+    // Don't break - continue same paragraph
+    return false;
+  }
+
+  // Apply formatting improvements to text after redaction
+  private improveTextFormatting(text: string): string {
+    // Split into lines and process paragraph flow
+    const lines = text.split('\n');
+    const result: string[] = [];
+    
+    for (let i = 0; i < lines.length; i++) {
+      const currentLine = lines[i].trim();
+      const nextLine = lines[i + 1]?.trim() || '';
+      
+      if (!currentLine) {
+        // Empty line - preserve as paragraph break
+        if (result.length > 0 && result[result.length - 1] !== '') {
+          result.push('');
+        }
+        continue;
+      }
+      
+      // Check if we should join with next line
+      if (nextLine && !this.shouldBreakParagraphSimple(currentLine, nextLine)) {
+        // Join with next line using space
+        result.push(currentLine);
+      } else {
+        // Add current line and prepare for break
+        result.push(currentLine);
+        if (nextLine && this.isNewParagraphStart(nextLine)) {
+          result.push(''); // Add paragraph break
+        }
+      }
+    }
+    
+    return result.join('\n');
+  }
+
+  // Simplified paragraph break detection for post-redaction text
+  private shouldBreakParagraphSimple(currentText: string, nextText: string): boolean {
+    // Check for section headers (all caps)
+    if (nextText === nextText.toUpperCase() && nextText.length > 3 && nextText.length < 60) {
+      return true;
+    }
+    
+    // Check for clear paragraph starters
+    const paragraphStarters = /^(During|At|In|Additionally|However|Furthermore|Meanwhile|Subsequently|Upon|Given|Based on|The)/;
+    if (paragraphStarters.test(nextText) && currentText.endsWith('.')) {
+      return true;
+    }
+    
+    // Don't break - continue same paragraph
+    return false;
+  }
+
+  // Check if next line looks like start of new paragraph
+  private isNewParagraphStart(text: string): boolean {
+    // Section headers
+    if (text === text.toUpperCase() && text.length > 3 && text.length < 60) {
+      return true;
+    }
+    
+    // Common paragraph starters
+    const starters = /^(During|At|In|Additionally|However|Furthermore|Meanwhile|Subsequently|Upon|Given|Based on)/;
+    return starters.test(text);
   }
 }
