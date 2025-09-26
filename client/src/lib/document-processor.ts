@@ -1,5 +1,5 @@
 import * as pdfjsLib from 'pdfjs-dist';
-import { DetectionSettings, ProcessedDocument } from '@/types/document';
+import { DetectionSettings, ProcessedDocument, ProcessedDocumentWithTables, TextItem, TableStructure, TableCell } from '@/types/document';
 import { PHIDetector } from './phi-detector';
 
 // Configure PDF.js with comprehensive initialization for optimal text extraction
@@ -15,6 +15,8 @@ configurePDFWorker();
 
 export class DocumentProcessor {
   private phiDetector: PHIDetector;
+  private detectedTables: TableStructure[] = [];
+  private extractedTextItems: TextItem[] = [];
 
   constructor() {
     this.phiDetector = new PHIDetector();
@@ -24,7 +26,7 @@ export class DocumentProcessor {
     file: File, 
     settings: DetectionSettings,
     onProgress?: (progress: number, step: string) => void
-  ): Promise<ProcessedDocument> {
+  ): Promise<ProcessedDocumentWithTables> {
     // Enhanced file validation
     if (!file) {
       throw new Error('No file provided for processing');
@@ -91,13 +93,17 @@ export class DocumentProcessor {
         throw new Error('Document contains too much text for processing. Please use a smaller document.');
       }
 
-      onProgress?.(60, 'Detecting PHI/PII...');
+      onProgress?.(60, 'Detecting PHI/PII with table awareness...');
 
-      const detectedItems = this.phiDetector.detectPHI(extractedText, settings);
+      // Use table-aware detection if tables were found
+      const detectedItems = this.detectedTables.length > 0 
+        ? this.phiDetector.detectPHIWithTables(extractedText, settings, this.detectedTables)
+        : this.phiDetector.detectPHI(extractedText, settings);
       
-      onProgress?.(80, 'Redacting sensitive information...');
+      onProgress?.(80, 'Redacting sensitive information while preserving table structure...');
 
-      const redactedText = this.phiDetector.redactText(extractedText, detectedItems);
+      // Use structure-aware redaction
+      const redactedText = this.phiDetector.redactTextWithTables(extractedText, detectedItems, this.detectedTables);
 
       onProgress?.(90, 'Improving text formatting...');
       
@@ -107,6 +113,15 @@ export class DocumentProcessor {
 
       onProgress?.(100, 'Processing complete');
 
+      // Generate table-aware text versions
+      const originalTextWithTables = this.detectedTables.length > 0 
+        ? this.reconstructTextWithTables(this.extractedTextItems, this.detectedTables)
+        : formattedOriginalText;
+      
+      const redactedTextWithTables = this.detectedTables.length > 0 
+        ? this.applyStructureAwareRedaction(this.extractedTextItems, this.detectedTables, detectedItems)
+        : formattedRedactedText;
+
       return {
         fileName: file.name,
         fileSize: file.size,
@@ -114,6 +129,9 @@ export class DocumentProcessor {
         originalText: formattedOriginalText,
         redactedText: formattedRedactedText,
         detectedItems,
+        tables: this.detectedTables,
+        originalTextWithTables,
+        redactedTextWithTables,
       };
     } catch (error) {
       throw new Error(`Failed to process document: ${error instanceof Error ? error.message : 'Unknown error'}`);
@@ -142,6 +160,10 @@ export class DocumentProcessor {
     onProgress?: (progress: number, step: string) => void
   ): Promise<string> {
     try {
+      // Reset table detection and text items for new file
+      this.detectedTables = [];
+      this.extractedTextItems = [];
+      
       onProgress?.(20, 'Loading PDF...');
 
       const arrayBuffer = await file.arrayBuffer();
@@ -179,8 +201,8 @@ export class DocumentProcessor {
         includeMarkedContent: true    // Include accessibility markers
       });
       
-      // Process text items with basic positioning for proper text assembly
-      const textItems = textContent.items.map((item: any) => ({
+      // Process text items with positioning data for table detection
+      const textItems: TextItem[] = textContent.items.map((item: any) => ({
         text: item.str || '',
         x: item.transform ? item.transform[4] : 0,     // X position
         y: item.transform ? item.transform[5] : 0,     // Y position  
@@ -188,41 +210,14 @@ export class DocumentProcessor {
         height: item.height || 0,
         hasEOL: item.hasEOL || false
       }))
-      // Sort by reading order (top to bottom, left to right)
-      .sort((a, b) => {
-        const yDiff = Math.abs(b.y - a.y);
-        if (yDiff < 5) { // Same line (within 5 units)
-          return a.x - b.x; // Left to right
-        }
-        return b.y - a.y; // Top to bottom
-      })
       .filter(item => item.text.trim().length > 0); // Remove empty items
       
-      // Assemble text with basic spacing - formatting will be applied post-redaction
-      let pageText = '';
-      for (let i = 0; i < textItems.length; i++) {
-        const current = textItems[i];
-        const next = textItems[i + 1];
-        
-        pageText += current.text;
-        
-        // Add appropriate spacing based on positioning
-        if (next) {
-          const xGap = next.x - (current.x + current.width);
-          const yGap = Math.abs(next.y - current.y);
-          
-          if (yGap > 5) { // Different lines
-            pageText += '\n';
-          } else if (xGap > 8) { // Same line, space needed
-            pageText += ' ';
-          }
-        }
-        
-        // Add line break if end-of-line marker present
-        if (current.hasEOL) {
-          pageText += '\n';
-        }
-      }
+      // Detect tables in this page and store them
+      const pageTables = this.detectTables(textItems);
+      this.detectedTables.push(...pageTables);
+      
+      // Reconstruct text with preserved table structure
+      const pageText = this.reconstructTextWithTables(textItems, pageTables);
       
       fullText += pageText + '\n\n';
     }
@@ -462,5 +457,293 @@ export class DocumentProcessor {
     // Common paragraph starters
     const starters = /^(During|At|In|Additionally|However|Furthermore|Meanwhile|Subsequently|Upon|Given|Based on)/;
     return starters.test(text);
+  }
+
+  // Enhanced table detection using coordinate clustering
+  private detectTables(textItems: TextItem[]): TableStructure[] {
+    if (textItems.length === 0) return [];
+
+    const tables: TableStructure[] = [];
+    const usedItems = new Set<number>();
+    
+    // Group items by approximate Y position (rows)
+    const rowGroups = this.groupItemsByRows(textItems);
+    
+    // Find potential table regions by looking for multiple rows with similar column patterns
+    for (let i = 0; i < rowGroups.length - 1; i++) {
+      if (usedItems.has(i)) continue;
+      
+      const currentRow = rowGroups[i];
+      const tableCandidate = this.analyzeTableCandidate(rowGroups, i, usedItems);
+      
+      if (tableCandidate && tableCandidate.confidence > 0.6) {
+        tables.push(tableCandidate);
+        // Mark used rows
+        for (const cell of tableCandidate.cells) {
+          usedItems.add(cell.originalIndex);
+        }
+      }
+    }
+    
+    return tables;
+  }
+
+  // Group text items by rows using Y-coordinate clustering
+  private groupItemsByRows(textItems: TextItem[]): TextItem[][] {
+    const tolerance = 8; // Y position tolerance for same row
+    const groups: TextItem[][] = [];
+    
+    // Sort by Y position (top to bottom)
+    const sortedItems = [...textItems].sort((a, b) => b.y - a.y);
+    
+    for (const item of sortedItems) {
+      let addedToGroup = false;
+      
+      // Try to add to existing group
+      for (const group of groups) {
+        if (Math.abs(group[0].y - item.y) <= tolerance) {
+          group.push(item);
+          addedToGroup = true;
+          break;
+        }
+      }
+      
+      // Create new group if needed
+      if (!addedToGroup) {
+        groups.push([item]);
+      }
+    }
+    
+    // Sort items within each group by X position (left to right)
+    return groups.map(group => group.sort((a, b) => a.x - b.x));
+  }
+
+  // Analyze a potential table starting from a given row
+  private analyzeTableCandidate(rowGroups: TextItem[][], startIdx: number, usedItems: Set<number>): TableStructure | null {
+    if (startIdx >= rowGroups.length - 1) return null;
+    
+    const firstRow = rowGroups[startIdx];
+    if (firstRow.length < 2) return null; // Need at least 2 columns for a table
+    
+    // Extract column positions from first row
+    const columnPositions = firstRow.map(item => item.x).sort((a, b) => a - b);
+    const columnTolerance = 15; // Tolerance for column alignment
+    
+    const tableCells: TableCell[] = [];
+    let rowCount = 0;
+    let confidence = 0;
+    
+    // Analyze subsequent rows to see if they match the column pattern
+    for (let rowIdx = startIdx; rowIdx < Math.min(startIdx + 10, rowGroups.length); rowIdx++) {
+      if (usedItems.has(rowIdx)) break;
+      
+      const currentRow = rowGroups[rowIdx];
+      const alignedColumns = this.alignItemsToColumns(currentRow, columnPositions, columnTolerance);
+      
+      if (alignedColumns.length === 0) break; // No alignment found
+      
+      // Add cells from this row
+      for (let colIdx = 0; colIdx < alignedColumns.length; colIdx++) {
+        const item = alignedColumns[colIdx];
+        if (item) {
+          tableCells.push({
+            text: item.text,
+            x: item.x,
+            y: item.y,
+            width: item.width,
+            height: item.height,
+            row: rowCount,
+            column: colIdx,
+            originalIndex: rowIdx
+          });
+        }
+      }
+      
+      rowCount++;
+      
+      // Calculate confidence based on how well this row aligns
+      const alignmentScore = alignedColumns.filter(item => item !== null).length / columnPositions.length;
+      confidence += alignmentScore;
+    }
+    
+    // Require at least 2 rows and reasonable confidence
+    if (rowCount < 2 || confidence / rowCount < 0.5) return null;
+    
+    // Calculate table bounds
+    const allX = tableCells.map(cell => cell.x);
+    const allY = tableCells.map(cell => cell.y);
+    const allRightEdges = tableCells.map(cell => cell.x + cell.width);
+    const allBottomEdges = tableCells.map(cell => cell.y + cell.height);
+    
+    const bounds = {
+      x: Math.min(...allX),
+      y: Math.max(...allY), // PDF coordinates are bottom-up
+      width: Math.max(...allRightEdges) - Math.min(...allX),
+      height: Math.max(...allY) - Math.min(...allBottomEdges)
+    };
+    
+    return {
+      cells: tableCells,
+      rows: rowCount,
+      columns: columnPositions.length,
+      bounds,
+      confidence: confidence / rowCount
+    };
+  }
+
+  // Align text items to detected column positions
+  private alignItemsToColumns(items: TextItem[], columnPositions: number[], tolerance: number): (TextItem | null)[] {
+    const aligned: (TextItem | null)[] = new Array(columnPositions.length).fill(null);
+    
+    for (const item of items) {
+      // Find the closest column position
+      let closestColIdx = -1;
+      let closestDistance = Infinity;
+      
+      for (let i = 0; i < columnPositions.length; i++) {
+        const distance = Math.abs(item.x - columnPositions[i]);
+        if (distance < tolerance && distance < closestDistance) {
+          closestDistance = distance;
+          closestColIdx = i;
+        }
+      }
+      
+      if (closestColIdx !== -1) {
+        aligned[closestColIdx] = item;
+      }
+    }
+    
+    return aligned;
+  }
+
+  // Reconstruct text with preserved table structure
+  private reconstructTextWithTables(textItems: TextItem[], tables: TableStructure[]): string {
+    const usedIndices = new Set<number>();
+    
+    // Mark table cells as used
+    for (const table of tables) {
+      for (const cell of table.cells) {
+        usedIndices.add(cell.originalIndex);
+      }
+    }
+    
+    let result = '';
+    
+    // Process tables and non-table text in document order
+    const sortedItems = textItems.map((item, index) => ({ item, index }))
+      .sort((a, b) => b.item.y - a.item.y); // Top to bottom
+    
+    let lastY = Infinity;
+    
+    for (const { item, index } of sortedItems) {
+      // Check if this position is part of a table
+      const table = tables.find(t => 
+        t.cells.some(cell => Math.abs(cell.y - item.y) < 5)
+      );
+      
+      if (table && usedIndices.has(index)) {
+        // Skip individual items that are part of tables - we'll add the full table
+        if (Math.abs(lastY - item.y) > 10) { // New row
+          const tableText = this.formatTableAsText(table);
+          result += tableText + '\n\n';
+          lastY = item.y;
+        }
+      } else if (!usedIndices.has(index)) {
+        // Add non-table text
+        if (Math.abs(lastY - item.y) > 10) {
+          result += '\n';
+        }
+        result += item.text + ' ';
+        lastY = item.y;
+      }
+    }
+    
+    return result.trim();
+  }
+
+  // Format table structure as text with preserved alignment
+  private formatTableAsText(table: TableStructure): string {
+    const rows: string[][] = [];
+    
+    // Initialize empty rows
+    for (let r = 0; r < table.rows; r++) {
+      rows[r] = new Array(table.columns).fill('');
+    }
+    
+    // Fill in cell data
+    for (const cell of table.cells) {
+      if (cell.row < rows.length && cell.column < rows[cell.row].length) {
+        rows[cell.row][cell.column] = cell.text.trim();
+      }
+    }
+    
+    // Calculate column widths for alignment
+    const columnWidths: number[] = new Array(table.columns).fill(0);
+    for (let col = 0; col < table.columns; col++) {
+      for (let row = 0; row < table.rows; row++) {
+        if (rows[row] && rows[row][col]) {
+          columnWidths[col] = Math.max(columnWidths[col], rows[row][col].length);
+        }
+      }
+    }
+    
+    // Format rows with proper spacing
+    const formattedRows: string[] = [];
+    for (const row of rows) {
+      const formattedCells: string[] = [];
+      for (let col = 0; col < row.length; col++) {
+        const cell = row[col] || '';
+        const paddedCell = cell.padEnd(columnWidths[col], ' ');
+        formattedCells.push(paddedCell);
+      }
+      formattedRows.push(formattedCells.join('  ').trimEnd());
+    }
+    
+    return formattedRows.join('\n');
+  }
+
+  // Apply structure-aware redaction that preserves table formatting
+  private applyStructureAwareRedaction(textItems: TextItem[], tables: TableStructure[], detectedItems: any[]): string {
+    // Create a map of text positions to redaction status
+    const redactionMap = new Map<string, boolean>();
+    
+    // Mark positions that should be redacted
+    for (const item of detectedItems) {
+      for (let i = item.startIndex; i < item.endIndex; i++) {
+        redactionMap.set(i.toString(), true);
+      }
+    }
+    
+    // Process each table while preserving structure
+    const processedTables: TableStructure[] = tables.map(table => ({
+      ...table,
+      cells: table.cells.map(cell => {
+        // Check if this cell should be redacted
+        const shouldRedact = this.shouldRedactTableCell(cell.text, detectedItems);
+        return {
+          ...cell,
+          text: shouldRedact ? '[REDACTED]' : cell.text
+        };
+      })
+    }));
+    
+    // Reconstruct text with redacted table content
+    return this.reconstructTextWithTables(textItems, processedTables);
+  }
+
+  // Helper method to determine if a table cell should be redacted
+  private shouldRedactTableCell(cellText: string, detectedItems: any[]): boolean {
+    const normalizedCellText = cellText.toLowerCase().trim();
+    
+    // Check if any detected item overlaps with this cell
+    for (const item of detectedItems) {
+      const normalizedItemText = item.text.toLowerCase().trim();
+      if (normalizedCellText.includes(normalizedItemText) || 
+          normalizedItemText.includes(normalizedCellText)) {
+        return true;
+      }
+    }
+    
+    return false;
   }
 }

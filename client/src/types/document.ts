@@ -70,3 +70,38 @@ export interface ProcessingStatus {
   step: string;
   progress: number;
 }
+
+// Enhanced table structure types for improved preservation
+export interface TextItem {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hasEOL?: boolean;
+}
+
+export interface TableCell {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  row: number;
+  column: number;
+  originalIndex: number;
+}
+
+export interface TableStructure {
+  cells: TableCell[];
+  rows: number;
+  columns: number;
+  bounds: { x: number; y: number; width: number; height: number };
+  confidence: number;
+}
+
+export interface ProcessedDocumentWithTables extends ProcessedDocument {
+  tables: TableStructure[];
+  originalTextWithTables: string;
+  redactedTextWithTables: string;
+}

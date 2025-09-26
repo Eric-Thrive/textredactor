@@ -1,4 +1,4 @@
-import { DetectedItem, PHICategory, FERPACategory, DetectionSettings } from '@/types/document';
+import { DetectedItem, PHICategory, FERPACategory, DetectionSettings, TableStructure } from '@/types/document';
 
 export class PHIDetector {
   private patterns: Map<PHICategory | FERPACategory, RegExp[]> = new Map();
@@ -448,5 +448,138 @@ export class PHIDetector {
     }
     
     return redactedText;
+  }
+
+  // Structure-aware redaction that preserves table formatting
+  public redactTextWithTables(text: string, detectedItems: DetectedItem[], tables: TableStructure[]): string {
+    if (tables.length === 0) {
+      // No tables detected, use standard redaction
+      return this.redactText(text, detectedItems);
+    }
+
+    let redactedText = text;
+    
+    // Sort by end index in descending order to maintain correct indices
+    const sortedItems = [...detectedItems].sort((a, b) => b.startIndex - a.startIndex);
+    
+    for (const item of sortedItems) {
+      // Check if this item is within a table
+      const containingTable = this.findContainingTable(item, tables, text);
+      
+      if (containingTable) {
+        // Use structure-aware redaction for table content
+        const redactedContent = this.redactTableCell(
+          text.substring(item.startIndex, item.endIndex),
+          item.endIndex - item.startIndex
+        );
+        
+        redactedText = 
+          redactedText.substring(0, item.startIndex) +
+          redactedContent +
+          redactedText.substring(item.endIndex);
+      } else {
+        // Use standard redaction for non-table content
+        redactedText = 
+          redactedText.substring(0, item.startIndex) +
+          '[REDACTED]' +
+          redactedText.substring(item.endIndex);
+      }
+    }
+    
+    return redactedText;
+  }
+
+  // Find which table (if any) contains the detected item
+  private findContainingTable(item: DetectedItem, tables: TableStructure[], text: string): TableStructure | null {
+    // Convert text position to approximate coordinate position for comparison
+    // This is a simplified approach - in practice, we'd need more sophisticated mapping
+    for (const table of tables) {
+      // Check if any table cell contains text that includes the detected item
+      for (const cell of table.cells) {
+        const cellTextStart = this.approximateTextPosition(cell, text);
+        const cellTextEnd = cellTextStart + cell.text.length;
+        
+        if (item.startIndex >= cellTextStart && item.endIndex <= cellTextEnd) {
+          return table;
+        }
+      }
+    }
+    
+    return null;
+  }
+
+  // Approximate text position for a table cell (simplified mapping)
+  private approximateTextPosition(cell: any, text: string): number {
+    // This is a simplified approach to map cell position to text position
+    // In practice, you'd need a more sophisticated mapping based on the original text extraction
+    return text.indexOf(cell.text);
+  }
+
+  // Generate appropriately sized redaction for table cells
+  private redactTableCell(originalText: string, originalLength: number): string {
+    // Preserve the approximate length to maintain table alignment
+    // Use a pattern that indicates redaction but maintains spacing
+    
+    if (originalLength <= 3) {
+      return '***';
+    } else if (originalLength <= 6) {
+      return '[***]';
+    } else if (originalLength <= 12) {
+      return '[REDACTED]';
+    } else {
+      // For longer content, create a redaction that approximates the original length
+      const baseRedaction = '[REDACTED]';
+      const paddingNeeded = Math.max(0, originalLength - baseRedaction.length);
+      const padding = ' '.repeat(Math.min(paddingNeeded, 20)); // Cap padding to avoid excessive spacing
+      return baseRedaction + padding;
+    }
+  }
+
+  // Enhanced table-aware detection that considers table structure context
+  public detectPHIWithTables(text: string, settings: DetectionSettings, tables: TableStructure[]): DetectedItem[] {
+    // First, get all detected items using the standard method
+    const detectedItems = this.detectPHI(text, settings);
+    
+    // Enhance detection by considering table context
+    const enhancedItems: DetectedItem[] = [];
+    
+    for (const item of detectedItems) {
+      const containingTable = this.findContainingTable(item, tables, text);
+      
+      if (containingTable) {
+        // Adjust confidence based on table context
+        // Table headers and certain positions might indicate specific types of data
+        const adjustedItem = { ...item };
+        
+        // If this appears to be in a header row, increase confidence for certain types
+        const cellPosition = this.findCellPosition(item, containingTable, text);
+        if (cellPosition && cellPosition.row === 0) {
+          // Less likely to redact headers unless they contain actual PHI
+          if (item.type === 'names' && item.text.length < 15) {
+            adjustedItem.confidence *= 0.8; // Reduce confidence for short names in headers
+          }
+        }
+        
+        enhancedItems.push(adjustedItem);
+      } else {
+        enhancedItems.push(item);
+      }
+    }
+    
+    return enhancedItems;
+  }
+
+  // Find the specific cell position for a detected item
+  private findCellPosition(item: DetectedItem, table: TableStructure, text: string): { row: number; column: number } | null {
+    for (const cell of table.cells) {
+      const cellTextStart = this.approximateTextPosition(cell, text);
+      const cellTextEnd = cellTextStart + cell.text.length;
+      
+      if (item.startIndex >= cellTextStart && item.endIndex <= cellTextEnd) {
+        return { row: cell.row, column: cell.column };
+      }
+    }
+    
+    return null;
   }
 }
