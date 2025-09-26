@@ -1,28 +1,50 @@
 import React from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Eye, AlertTriangle } from 'lucide-react';
-import { ProcessedDocument, DetectionSummary } from '@/types/document';
+import { Button } from '@/components/ui/button';
+import { Eye, AlertTriangle, Copy, Check } from 'lucide-react';
+import { ProcessedDocument, ProcessedDocumentWithTables, DetectionSummary } from '@/types/document';
 import { ExportUtils } from '@/lib/export-utils';
+import { useToast } from '@/hooks/use-toast';
 
 interface DocumentComparisonProps {
-  document: ProcessedDocument;
+  document: ProcessedDocument | ProcessedDocumentWithTables;
 }
 
 export function DocumentComparison({ document }: DocumentComparisonProps) {
+  const { toast } = useToast();
+  const [copied, setCopied] = React.useState(false);
   const detectionSummary = ExportUtils.generateDetectionSummary(document);
   const totalDetections = document.detectedItems.length;
+  
+  // Use table-aware text if available
+  const originalDisplayText = 'originalTextWithTables' in document && document.originalTextWithTables 
+    ? document.originalTextWithTables 
+    : document.originalText;
+  const redactedDisplayText = 'redactedTextWithTables' in document && document.redactedTextWithTables 
+    ? document.redactedTextWithTables 
+    : document.redactedText;
+  
+  const handleCopyRedacted = () => {
+    navigator.clipboard.writeText(redactedDisplayText);
+    setCopied(true);
+    toast({
+      title: 'Copied to clipboard',
+      description: 'The redacted text has been copied to your clipboard.',
+    });
+    setTimeout(() => setCopied(false), 2000);
+  };
 
   const renderRedactedText = (text: string) => {
     return text.split('[REDACTED]').map((part, index, array) => (
-      <React.Fragment key={index}>
+      <span key={index}>
         {part}
         {index < array.length - 1 && (
           <span className="bg-destructive/20 px-1 py-0.5 rounded text-destructive font-semibold text-xs">
             [REDACTED]
           </span>
         )}
-      </React.Fragment>
+      </span>
     ));
   };
 
@@ -70,25 +92,40 @@ export function DocumentComparison({ document }: DocumentComparisonProps) {
                 className="font-mono text-sm text-muted-foreground whitespace-pre-wrap"
                 data-testid="original-text"
               >
-                {document.originalText}
+                {originalDisplayText}
               </div>
             </div>
           </div>
 
           {/* Redacted Text */}
           <div>
-            <div className="flex items-center mb-3">
-              <h3 className="text-md font-medium">Redacted Document</h3>
-              <Badge variant="default" className="ml-2 bg-green-100 text-green-800">
-                HIPAA/FERPA Compliant
-              </Badge>
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center">
+                <h3 className="text-md font-medium">Redacted Document</h3>
+                <Badge variant="default" className="ml-2 bg-green-100 text-green-800">
+                  HIPAA/FERPA Compliant
+                </Badge>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleCopyRedacted}
+                data-testid="button-copy-redacted"
+              >
+                {copied ? (
+                  <Check className="h-4 w-4" />
+                ) : (
+                  <Copy className="h-4 w-4" />
+                )}
+                <span className="ml-2">{copied ? 'Copied' : 'Copy'}</span>
+              </Button>
             </div>
             <div className="bg-muted border border-border rounded-lg p-4 h-96 overflow-y-auto">
               <div 
                 className="font-mono text-sm text-muted-foreground whitespace-pre-wrap"
                 data-testid="redacted-text"
               >
-                {renderRedactedText(document.redactedText)}
+                {renderRedactedText(redactedDisplayText)}
               </div>
             </div>
           </div>
