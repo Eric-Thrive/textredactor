@@ -1,0 +1,79 @@
+isual Highlighting System - Technical Implementation Guide
+Here's how the visual highlighting/redaction display works in our PHI redaction tool:
+
+Core Architecture
+The visual highlighting system operates entirely in the React frontend using a text-splitting and inline styling approach. Here's the precise implementation:
+
+1. Text Processing Pipeline
+// The redacted text contains literal [REDACTED] markers
+originalText: "Patient John Doe was born on 01/15/1990"
+redactedText: "Patient [REDACTED] was born on [REDACTED]"
+2. Visual Highlighting Renderer
+The highlighting happens in DocumentComparison.tsx using this exact mechanism:
+
+const renderRedactedText = (text: string) => {
+  return text.split('[REDACTED]').map((part, index, array) => (
+    <span key={index}>
+      {part}
+      {index < array.length - 1 && (
+        <span className="bg-destructive/20 px-1 py-0.5 rounded text-destructive font-semibold text-xs">
+          [REDACTED]
+        </span>
+      )}
+    </span>
+  ));
+};
+3. Visual Styling Details
+The highlighted redaction markers use these specific Tailwind CSS classes:
+
+bg-destructive/20 - Semi-transparent red background (20% opacity)
+px-1 - Horizontal padding (0.25rem)
+py-0.5 - Vertical padding (0.125rem)
+rounded - Rounded corners (border-radius: 0.25rem)
+text-destructive - Red text color from theme
+font-semibold - Font weight 600
+text-xs - Font size 0.75rem
+4. Container Structure
+The text is displayed in a scrollable container with:
+
+<div className="bg-muted border border-border rounded-lg p-4 h-96 overflow-y-auto">
+  <div className="font-mono text-sm text-muted-foreground whitespace-pre-wrap">
+    {renderRedactedText(redactedDisplayText)}
+  </div>
+</div>
+Key container properties:
+
+whitespace-pre-wrap - Preserves line breaks and spaces
+font-mono - Monospace font for consistent character width
+h-96 - Fixed height (24rem) with scroll
+overflow-y-auto - Vertical scrolling when content exceeds height
+5. Data Flow
+Document Processing: DocumentProcessor identifies PHI positions and replaces them with [REDACTED]
+State Management: Processed document stored with both original and redacted text
+Rendering: Component splits text at [REDACTED] markers
+Visual Output: Each marker becomes a styled inline element
+6. Side-by-Side Comparison
+Two panels display simultaneously:
+
+Left panel: Original text (plain, no highlighting)
+Right panel: Redacted text with highlighted [REDACTED] markers
+7. Enhanced Table-Aware Version
+When tables are detected:
+
+const originalDisplayText = 'originalTextWithTables' in document 
+  ? document.originalTextWithTables 
+  : document.originalText;
+This switches between regular text and table-formatted text while maintaining the same highlighting mechanism.
+
+Key Implementation Details for Recreation
+No Canvas/Overlay: This is NOT a visual overlay system - it's inline text replacement
+React Fragment Fix: Changed from React.Fragment to <span> to avoid React warnings
+Real-time Rendering: Highlighting happens during render, not preprocessing
+CSS Variables: Colors use theme variables (defined in root CSS) for consistency
+Preserve Formatting: The whitespace-pre-wrap CSS is critical for maintaining structure
+Limitations of Current Approach
+Loses PDF visual structure (fonts, exact positioning)
+Tables become text with ASCII borders
+Cannot preserve complex layouts or graphics
+Redaction happens on extracted text, not visual layer
+To recreate this exactly, implement the renderRedactedText function with the same text-splitting logic and apply identical Tailwind classes to achieve the semi-transparent red highlighting effect on the [REDACTED] markers.

@@ -1,6 +1,6 @@
 # Overview
 
-This is a HIPAA/FERPA-compliant PHI/PII redaction tool designed for text-based documents. The application allows users to upload PDF, Word, and text files and automatically detects and redacts sensitive information according to privacy compliance standards. The tool operates entirely client-side to ensure data privacy and supports modern Chrome browsers without requiring OCR capabilities.
+This is a HIPAA/FERPA-compliant PHI/PII redaction tool designed for document processing with both text-based and visual redaction capabilities. The application allows users to upload PDF, Word, and text files and automatically detects and redacts sensitive information according to privacy compliance standards. For PDFs, users can choose between text extraction mode (faster but loses formatting) or visual mode (preserves original layout, tables, and formatting with interactive review). The tool operates entirely client-side to ensure data privacy and supports modern Chrome browsers.
 
 # User Preferences
 
@@ -19,10 +19,23 @@ The backend is an Express.js server with TypeScript that serves as a minimal API
 ## Document Processing Architecture
 The core document processing happens entirely client-side using specialized libraries:
 - PDF.js for extracting text from searchable PDF files
-- Custom Word document processors for DOCX/DOC files
+- Custom Word document processors for DOCX/DOC files  
 - Plain text file handling for TXT files
 
+For PDFs, two processing modes are available:
+- Text Extraction Mode: Extracts text content for redaction (faster but loses formatting)
+- Visual Mode: Preserves original layout using canvas rendering with interactive redaction overlays
+
 The PHI detection system uses regex patterns to identify various categories of sensitive information including names, addresses, dates, phone numbers, email addresses, SSNs, and medical record numbers for HIPAA compliance, plus student IDs, institutions, grades, and parent information for FERPA compliance.
+
+## Visual PDF Processing (New)
+The visual PDF editor provides:
+- Canvas-based rendering using PDF.js that preserves fonts, tables, and layout
+- Interactive text selection with yellow highlighting for auto-detected PHI
+- Manual selection capability with orange highlighting  
+- Three-panel review system: Approved (confirmed PHI), Rejected (false positives), Manual (user-selected)
+- Export to PDF with black overlay rectangles using pdf-lib
+- Page navigation with zoom controls
 
 ## Data Storage Solutions
 The application uses Drizzle ORM with PostgreSQL as the database solution, configured through Neon Database serverless. The schema includes user management with username/password authentication. However, the redaction tool itself operates without persistent storage to maintain privacy compliance - all document processing occurs in memory and is session-only.
@@ -56,9 +69,10 @@ The document processing follows a structured pipeline:
 - Lucide React for icons
 
 ## Document Processing
-- PDF.js for PDF text extraction
+- PDF.js for PDF text extraction and visual rendering
 - Custom document processors for Word files
-- jsPDF for PDF export generation
+- jsPDF for PDF export generation (text mode)
+- pdf-lib for PDF manipulation and redaction overlays (visual mode)
 
 ## Data Management
 - Drizzle ORM for database operations

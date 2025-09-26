@@ -1,24 +1,30 @@
 import React, { useState } from 'react';
-import { Shield, Lock, GraduationCap, ArrowLeft } from 'lucide-react';
+import { Shield, Lock, GraduationCap, ArrowLeft, Eye, FileText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { RedactionQuestionnaire } from '@/components/redaction-questionnaire';
 import { FileUpload } from '@/components/file-upload';
 import { DetectionSettingsComponent } from '@/components/detection-settings';
 import { DocumentComparison } from '@/components/document-comparison';
 import { ExportSection } from '@/components/export-section';
+import { VisualPDFEditor } from '@/components/visual-pdf-editor';
 import { DocumentProcessor } from '@/lib/document-processor';
-import { DetectionSettings, ProcessedDocument, ProcessingStatus, PHICategory, FERPACategory } from '@/types/document';
+import { DetectionSettings, ProcessedDocument, ProcessedDocumentWithTables, ProcessingStatus, PHICategory, FERPACategory } from '@/types/document';
 import { useToast } from '@/hooks/use-toast';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { Label } from '@/components/ui/label';
 
 export default function Home() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [processedDocument, setProcessedDocument] = useState<ProcessedDocument | null>(null);
+  const [processedDocument, setProcessedDocument] = useState<ProcessedDocument | ProcessedDocumentWithTables | null>(null);
   const [processingStatus, setProcessingStatus] = useState<ProcessingStatus>({
     isProcessing: false,
     step: '',
     progress: 0,
   });
   const [error, setError] = useState<string | null>(null);
+  const [editorMode, setEditorMode] = useState<'text' | 'visual'>('text');
+  const [showVisualEditor, setShowVisualEditor] = useState(false);
   const [detectionSettings, setDetectionSettings] = useState<DetectionSettings>({
     hipaaCategories: new Set<PHICategory>(['names', 'addresses', 'dates', 'phone', 'email', 'ssn', 'medical']),
     ferpaCategories: new Set<FERPACategory>(['student-id', 'institutions', 'grades', 'parent-info']),
@@ -39,6 +45,10 @@ export default function Home() {
     setSelectedFile(file);
     setProcessedDocument(null);
     setError(null);
+    // Enable visual editor option for PDFs
+    if (file.type === 'application/pdf') {
+      setShowVisualEditor(false); // Reset visual editor state
+    }
   };
 
   const handleFileError = (error: string) => {
@@ -51,6 +61,7 @@ export default function Home() {
     setSelectedFile(null);
     setProcessedDocument(null);
     setError(null);
+    setShowVisualEditor(false);
   };
 
   const handleQuestionnaireComplete = (newSettings: DetectionSettings) => {
@@ -66,10 +77,17 @@ export default function Home() {
     setSelectedFile(null);
     setProcessedDocument(null);
     setError(null);
+    setShowVisualEditor(false);
   };
 
   const handleStartProcessing = async () => {
     if (!selectedFile) return;
+    
+    // For PDFs with visual mode, show the visual editor
+    if (selectedFile.type === 'application/pdf' && editorMode === 'visual') {
+      setShowVisualEditor(true);
+      return;
+    }
 
     setError(null);
     setProcessingStatus({
@@ -117,6 +135,22 @@ export default function Home() {
         variant: "destructive",
       });
     }
+  };
+
+  const handleVisualEditorExport = (pdfBytes: Uint8Array) => {
+    // Download the redacted PDF
+    const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${selectedFile?.name.replace(/\.pdf$/i, '')}_redacted.pdf`;
+    a.click();
+    URL.revokeObjectURL(url);
+    
+    toast({
+      title: 'Download Started',
+      description: 'Your redacted PDF is being downloaded.',
+    });
   };
 
   const canProcess = selectedFile && !processingStatus.isProcessing &&
@@ -192,29 +226,88 @@ export default function Home() {
               />
             </section>
 
-            {/* Detection Settings Section */}
-            <section className="mb-8">
-              <DetectionSettingsComponent
-                settings={detectionSettings}
-                onSettingsChange={setDetectionSettings}
-                onStartProcessing={handleStartProcessing}
-                canProcess={!!canProcess}
-                isProcessing={processingStatus.isProcessing}
-              />
-            </section>
-
-            {/* Document Comparison Section */}
-            {processedDocument && (
+            {/* Editor Mode Selection for PDFs */}
+            {selectedFile && selectedFile.type === 'application/pdf' && !showVisualEditor && (
               <section className="mb-8">
-                <DocumentComparison document={processedDocument} />
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Processing Mode</CardTitle>
+                    <CardDescription>
+                      Choose how to process your PDF document
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <RadioGroup value={editorMode} onValueChange={(value: 'text' | 'visual') => setEditorMode(value)}>
+                      <div className="flex flex-col space-y-4">
+                        <div className="flex items-start space-x-3">
+                          <RadioGroupItem value="text" id="text-mode" />
+                          <div className="flex-1">
+                            <Label htmlFor="text-mode" className="flex items-center gap-2 cursor-pointer">
+                              <FileText className="h-4 w-4" />
+                              <span className="font-medium">Text-based Processing</span>
+                            </Label>
+                            <p className="text-sm text-muted-foreground mt-1">
+                              Extracts text from the PDF and redacts sensitive information. Fast and efficient, but loses formatting.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-start space-x-3">
+                          <RadioGroupItem value="visual" id="visual-mode" />
+                          <div className="flex-1">
+                            <Label htmlFor="visual-mode" className="flex items-center gap-2 cursor-pointer">
+                              <Eye className="h-4 w-4" />
+                              <span className="font-medium">Visual Processing</span>
+                            </Label>
+                            <p className="text-sm text-muted-foreground mt-1">
+                              Preserves the original formatting, tables, and layout. Allows interactive review and manual selection.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </RadioGroup>
+                  </CardContent>
+                </Card>
               </section>
             )}
 
-            {/* Export Section */}
-            {processedDocument && (
+            {/* Show Visual Editor for PDFs when selected */}
+            {showVisualEditor && selectedFile && selectedFile.type === 'application/pdf' ? (
               <section className="mb-8">
-                <ExportSection document={processedDocument} />
+                <VisualPDFEditor 
+                  file={selectedFile}
+                  settings={detectionSettings}
+                  onExport={handleVisualEditorExport}
+                />
               </section>
+            ) : (
+              <>
+                {/* Detection Settings Section */}
+                {!showVisualEditor && (
+                  <section className="mb-8">
+                    <DetectionSettingsComponent
+                      settings={detectionSettings}
+                      onSettingsChange={setDetectionSettings}
+                      onStartProcessing={handleStartProcessing}
+                      canProcess={!!canProcess}
+                      isProcessing={processingStatus.isProcessing}
+                    />
+                  </section>
+                )}
+
+                {/* Document Comparison Section */}
+                {processedDocument && !showVisualEditor && (
+                  <section className="mb-8">
+                    <DocumentComparison document={processedDocument} />
+                  </section>
+                )}
+
+                {/* Export Section */}
+                {processedDocument && !showVisualEditor && (
+                  <section className="mb-8">
+                    <ExportSection document={processedDocument} />
+                  </section>
+                )}
+              </>
             )}
           </>
         )}
