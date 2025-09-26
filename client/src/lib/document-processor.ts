@@ -645,6 +645,17 @@ export class DocumentProcessor {
     // Group items by approximate Y position (rows)
     const rowGroups = this.groupItemsByRows(textItems);
     
+    // Also detect score tables (numeric data arranged in columns)
+    const scoreTables = this.detectScoreTables(rowGroups);
+    tables.push(...scoreTables);
+    
+    // Mark score table items as used
+    for (const table of scoreTables) {
+      for (const cell of table.cells) {
+        usedItems.add(cell.originalIndex);
+      }
+    }
+    
     // Find potential table regions by looking for multiple rows with similar column patterns
     for (let i = 0; i < rowGroups.length - 1; i++) {
       if (usedItems.has(i)) continue;
@@ -671,6 +682,97 @@ export class DocumentProcessor {
     return tables;
   }
 
+  // Detect score tables (numeric data with consistent patterns)
+  private detectScoreTables(rowGroups: TextItem[][]): TableStructure[] {
+    const tables: TableStructure[] = [];
+    
+    for (let i = 0; i < rowGroups.length; i++) {
+      const row = rowGroups[i];
+      
+      // Check if this row contains numeric score data
+      const hasScorePattern = row.some(item => {
+        // Look for patterns like "95-110", "58", percentiles, etc.
+        return /\d+-\d+/.test(item.text) || // Range like 95-110
+               /^\d+$/.test(item.text.trim()) || // Pure numbers
+               /^\d+\s*(st|nd|rd|th)?$/.test(item.text.trim()) || // Percentiles
+               /^(Average|Superior|Below Average|Low|High)$/i.test(item.text.trim()); // Score labels
+      });
+      
+      if (hasScorePattern && row.length >= 3) {
+        // Try to build a table from this and subsequent rows
+        const scoreTable = this.buildScoreTable(rowGroups, i);
+        if (scoreTable && scoreTable.rows >= 2) {
+          tables.push(scoreTable);
+        }
+      }
+    }
+    
+    return tables;
+  }
+  
+  // Build a score table from detected numeric rows
+  private buildScoreTable(rowGroups: TextItem[][], startIdx: number): TableStructure | null {
+    const tableCells: TableCell[] = [];
+    let rowCount = 0;
+    let maxColumns = 0;
+    
+    // Collect rows that look like part of the same score table
+    for (let rowIdx = startIdx; rowIdx < Math.min(startIdx + 10, rowGroups.length); rowIdx++) {
+      const row = rowGroups[rowIdx];
+      
+      // Check if this row continues the table pattern
+      const isScoreRow = row.some(item => 
+        /\d+/.test(item.text) || // Contains numbers
+        /^(Average|Superior|Below Average|Low|High|[REDACTED])$/i.test(item.text.trim())
+      );
+      
+      if (!isScoreRow && rowCount > 0) {
+        // Stop if we hit a non-score row after starting
+        break;
+      }
+      
+      if (isScoreRow) {
+        // Add cells from this row
+        for (let colIdx = 0; colIdx < row.length; colIdx++) {
+          const item = row[colIdx];
+          tableCells.push({
+            text: item.text,
+            x: item.x,
+            y: item.y,
+            width: item.width,
+            height: item.height,
+            row: rowCount,
+            column: colIdx,
+            originalIndex: rowIdx
+          });
+        }
+        maxColumns = Math.max(maxColumns, row.length);
+        rowCount++;
+      }
+    }
+    
+    if (rowCount < 2 || maxColumns < 3) return null;
+    
+    // Calculate bounds
+    const allX = tableCells.map(cell => cell.x);
+    const allY = tableCells.map(cell => cell.y);
+    const allRightEdges = tableCells.map(cell => cell.x + cell.width);
+    const allBottomEdges = tableCells.map(cell => cell.y + cell.height);
+    
+    return {
+      cells: tableCells,
+      rows: rowCount,
+      columns: maxColumns,
+      bounds: {
+        x: Math.min(...allX),
+        y: Math.max(...allY),
+        width: Math.max(...allRightEdges) - Math.min(...allX),
+        height: Math.max(...allY) - Math.min(...allBottomEdges)
+      },
+      confidence: 0.8
+    };
+  }
+  
   // Group text items by rows using Y-coordinate clustering
   private groupItemsByRows(textItems: TextItem[]): TextItem[][] {
     const tolerance = 8; // Y position tolerance for same row
@@ -1005,8 +1107,20 @@ export class DocumentProcessor {
       }
     }
     
+    // Handle empty cells in first column by carrying over previous row's label if appropriate
+    for (let row = 1; row < rows.length; row++) {
+      if (!rows[row][0] && rows[row - 1][0]) {
+        // Check if this looks like a continuation (other columns have data)
+        const hasOtherData = rows[row].slice(1).some(cell => cell);
+        if (hasOtherData) {
+          // Leave empty for continuation rows
+          rows[row][0] = '';
+        }
+      }
+    }
+    
     // Calculate column widths for alignment
-    const columnWidths: number[] = new Array(table.columns).fill(0);
+    const columnWidths: number[] = new Array(table.columns).fill(5); // Minimum width
     for (let col = 0; col < table.columns; col++) {
       for (let row = 0; row < table.rows; row++) {
         if (rows[row] && rows[row][col]) {
@@ -1015,35 +1129,37 @@ export class DocumentProcessor {
       }
     }
     
-    // Format rows with proper spacing and visual separators
-    const formattedRows: string[] = [];
+    // Format table with clear structure
+    const tableLines: string[] = [];
     const separator = '+' + columnWidths.map(w => '-'.repeat(w + 2)).join('+') + '+';
     
     // Add top border
-    formattedRows.push(separator);
+    tableLines.push(separator);
     
+    // Add rows with proper formatting
     for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
       const row = rows[rowIdx];
-      const formattedCells: string[] = [];
+      const cellContents: string[] = [];
       
       for (let col = 0; col < row.length; col++) {
         const cell = row[col] || '';
         const paddedCell = ' ' + cell.padEnd(columnWidths[col], ' ') + ' ';
-        formattedCells.push(paddedCell);
+        cellContents.push(paddedCell);
       }
       
-      formattedRows.push('|' + formattedCells.join('|') + '|');
+      tableLines.push('|' + cellContents.join('|') + '|');
       
-      // Add separator after header row (first row)
+      // Add separator after header row (first row) for better readability
       if (rowIdx === 0 && rows.length > 1) {
-        formattedRows.push(separator);
+        tableLines.push(separator);
       }
     }
     
     // Add bottom border
-    formattedRows.push(separator);
+    tableLines.push(separator);
     
-    return formattedRows.join('\n');
+    // Join with newlines and ensure proper line breaks
+    return tableLines.join('\n');
   }
 
   // Apply structure-aware redaction that preserves table formatting
