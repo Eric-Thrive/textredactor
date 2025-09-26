@@ -202,7 +202,7 @@ export class DocumentProcessor {
       });
       
       // Process text items with positioning data for table detection
-      const textItems: TextItem[] = textContent.items.map((item: any) => ({
+      let textItems: TextItem[] = textContent.items.map((item: any) => ({
         text: item.str || '',
         x: item.transform ? item.transform[4] : 0,     // X position
         y: item.transform ? item.transform[5] : 0,     // Y position  
@@ -211,6 +211,9 @@ export class DocumentProcessor {
         hasEOL: item.hasEOL || false
       }))
       .filter(item => item.text.trim().length > 0); // Remove empty items
+      
+      // Split text items that contain section headers
+      textItems = this.splitSectionHeaders(textItems);
       
       // Detect tables in this page and store them
       const pageTables = this.detectTables(textItems);
@@ -346,6 +349,179 @@ export class DocumentProcessor {
     return result;
   }
 
+  // Split text items that contain section headers
+  private splitSectionHeaders(textItems: TextItem[]): TextItem[] {
+    const result: TextItem[] = [];
+    const sectionHeaders = [
+      'REFERRAL INFORMATION',
+      'ASSESSMENT PROCEDURES',
+      'ASSESSMENT FINDINGS', 
+      'BACKGROUND INFORMATION',
+      'SUMMARY AND RECOMMENDATIONS',
+      'BEHAVIORAL OBSERVATIONS',
+      'TEST RESULTS',
+      'COGNITIVE ASSESSMENT',
+      'ACADEMIC ASSESSMENT',
+      'SOCIAL-EMOTIONAL ASSESSMENT',
+      'EXECUTIVE FUNCTIONING',
+      'LANGUAGE DEVELOPMENT',
+      'DIAGNOSTIC IMPRESSIONS',
+      'RECOMMENDATIONS'
+    ];
+    
+    for (const item of textItems) {
+      let processedText = item.text;
+      let hasHeader = false;
+      let splits: { text: string; yOffset: number }[] = [];
+      
+      // Check if text contains any section headers (anywhere in the text)
+      for (const header of sectionHeaders) {
+        const index = processedText.indexOf(header);
+        if (index >= 0) {
+          hasHeader = true;
+          
+          if (index === 0) {
+            // Header at start
+            splits.push({ text: header, yOffset: 0 });
+            const remainder = processedText.substring(header.length).trim();
+            if (remainder) {
+              splits.push({ text: remainder, yOffset: -0.1 });
+            }
+          } else {
+            // Header in middle - split into before, header, and after
+            const before = processedText.substring(0, index).trim();
+            const after = processedText.substring(index + header.length).trim();
+            
+            if (before) {
+              splits.push({ text: before, yOffset: 0.1 });
+            }
+            splits.push({ text: header, yOffset: 0 });
+            if (after) {
+              splits.push({ text: after, yOffset: -0.1 });
+            }
+          }
+          break; // Only process first header found
+        }
+      }
+      
+      if (hasHeader && splits.length > 0) {
+        // Add all split parts
+        for (const split of splits) {
+          result.push({
+            ...item,
+            text: split.text,
+            y: item.y + split.yOffset
+          });
+        }
+      } else {
+        // No header found, add original item
+        result.push(item);
+      }
+    }
+    
+    return result;
+  }
+  
+  // Extract section header from text if present
+  private extractSectionHeader(text: string): { header: string; remainder: string } | null {
+    // Common section headers
+    const sectionHeaders = [
+      'REFERRAL INFORMATION',
+      'ASSESSMENT PROCEDURES', 
+      'ASSESSMENT FINDINGS',
+      'BACKGROUND INFORMATION',
+      'SUMMARY AND RECOMMENDATIONS',
+      'BEHAVIORAL OBSERVATIONS',
+      'TEST RESULTS',
+      'COGNITIVE ASSESSMENT',
+      'ACADEMIC ASSESSMENT',
+      'SOCIAL-EMOTIONAL ASSESSMENT',
+      'EXECUTIVE FUNCTIONING',
+      'LANGUAGE DEVELOPMENT',
+      'DIAGNOSTIC IMPRESSIONS',
+      'RECOMMENDATIONS'
+    ];
+    
+    // First check if text starts with a known section header
+    for (const header of sectionHeaders) {
+      if (text.startsWith(header)) {
+        return {
+          header: header,
+          remainder: text.substring(header.length).trim()
+        };
+      }
+    }
+    
+    // Then check if text contains a section header anywhere (common in PDF extraction)
+    for (const header of sectionHeaders) {
+      const index = text.indexOf(header);
+      if (index > 0) {
+        // Header found in middle of text
+        // Return null here - we'll handle this in splitSectionHeaders differently
+        return null;
+      }
+    }
+    
+    // Check for all-caps headers at the beginning of text
+    const allCapsMatch = text.match(/^([A-Z][A-Z\s\-]{4,50})\s+([A-Z][a-z].*)/);
+    if (allCapsMatch) {
+      const potentialHeader = allCapsMatch[1].trim();
+      const remainder = allCapsMatch[2];
+      
+      // Verify it looks like a real header (not abbreviations)
+      if (potentialHeader.split(' ').length <= 5 && !potentialHeader.includes('WISC')) {
+        return {
+          header: potentialHeader,
+          remainder: remainder
+        };
+      }
+    }
+    
+    return null;
+  }
+  
+  // Helper method to determine if text is a section header
+  private isSectionHeader(text: string): boolean {
+    // Common section headers in reports
+    const sectionHeaders = [
+      'REFERRAL INFORMATION',
+      'ASSESSMENT PROCEDURES',
+      'ASSESSMENT FINDINGS',
+      'BACKGROUND INFORMATION',
+      'SUMMARY AND RECOMMENDATIONS',
+      'BEHAVIORAL OBSERVATIONS',
+      'TEST RESULTS',
+      'COGNITIVE ASSESSMENT',
+      'ACADEMIC ASSESSMENT',
+      'SOCIAL-EMOTIONAL ASSESSMENT',
+      'EXECUTIVE FUNCTIONING',
+      'LANGUAGE DEVELOPMENT',
+      'DIAGNOSTIC IMPRESSIONS',
+      'RECOMMENDATIONS'
+    ];
+    
+    const upperText = text.toUpperCase().trim();
+    
+    // Check exact matches or if text starts with a section header
+    for (const header of sectionHeaders) {
+      if (upperText === header || upperText.startsWith(header)) {
+        return true;
+      }
+    }
+    
+    // Check if text is all caps and reasonable length for a header
+    if (upperText === text.trim() && 
+        text.length > 5 && 
+        text.length < 60 &&
+        !text.includes('[REDACTED]') &&
+        !text.includes('DOB:') &&
+        text.split(' ').length <= 5) {
+      return true;
+    }
+    
+    return false;
+  }
+  
   // Helper method to determine if a paragraph break should occur
   private shouldBreakParagraph(currentText: string, nextText: string, yGap: number): boolean {
     // Always break for large Y gaps (different sections)
@@ -728,6 +904,7 @@ export class DocumentProcessor {
     
     let lastY = Infinity;
     let currentParagraph: string[] = [];
+    let lastWasSection = false;
     
     for (const { item, index } of sortedItems) {
       const tableIdx = itemToTableMap.get(index);
@@ -735,33 +912,71 @@ export class DocumentProcessor {
       if (tableIdx !== undefined && !processedTables.has(tableIdx)) {
         // First item of a table - add the whole table
         if (currentParagraph.length > 0) {
-          result += currentParagraph.join(' ') + '\n\n';
+          const paragraphText = currentParagraph.join(' ');
+          result += paragraphText;
+          result += '\n\n';
           currentParagraph = [];
         }
         
         const table = tables[tableIdx];
-        result += this.formatTableAsText(table) + '\n\n';
+        result += '\n' + this.formatTableAsText(table) + '\n\n';
         processedTables.add(tableIdx);
         lastY = item.y;
+        lastWasSection = false;
       } else if (tableIdx === undefined) {
         // Regular text - preserve paragraph flow
         const yGap = Math.abs(lastY - item.y);
+        const isSection = this.isSectionHeader(item.text);
         
-        if (yGap > 35) {
-          // Large gap - new paragraph
+        // Handle section headers specially
+        if (isSection) {
+          // Add current paragraph before section
           if (currentParagraph.length > 0) {
-            result += currentParagraph.join(' ') + '\n\n';
+            const paragraphText = currentParagraph.join(' ');
+            result += paragraphText + '\n\n';
             currentParagraph = [];
           }
-        } else if (yGap > 15) {
-          // Medium gap - might be new line
+          
+          // Add section header with extra spacing
+          result += item.text + '\n\n';
+          lastWasSection = true;
+        } else if (lastWasSection) {
+          // Start new paragraph after section header
+          currentParagraph = [item.text];
+          lastWasSection = false;
+        } else if (yGap > 35) {
+          // Large gap - new paragraph
           if (currentParagraph.length > 0) {
-            result += currentParagraph.join(' ') + '\n';
+            const paragraphText = currentParagraph.join(' ');
+            result += paragraphText + '\n\n';
             currentParagraph = [];
+          }
+          currentParagraph.push(item.text);
+        } else if (yGap > 20 && this.shouldBreakParagraph(currentParagraph.join(' '), item.text, yGap)) {
+          // Medium gap and looks like paragraph break
+          if (currentParagraph.length > 0) {
+            const paragraphText = currentParagraph.join(' ');
+            result += paragraphText + '\n\n';
+            currentParagraph = [];
+          }
+          currentParagraph.push(item.text);
+        } else if (yGap > 5) {
+          // Same paragraph, add to current
+          currentParagraph.push(item.text);
+        } else {
+          // Same line
+          if (currentParagraph.length > 0) {
+            const lastText = currentParagraph[currentParagraph.length - 1];
+            if (!lastText.endsWith(' ')) {
+              currentParagraph[currentParagraph.length - 1] = lastText + ' ' + item.text;
+            } else {
+              currentParagraph.push(item.text);
+            }
+          } else {
+            currentParagraph.push(item.text);
           }
         }
         
-        currentParagraph.push(item.text);
         lastY = item.y;
       }
     }
@@ -800,17 +1015,33 @@ export class DocumentProcessor {
       }
     }
     
-    // Format rows with proper spacing
+    // Format rows with proper spacing and visual separators
     const formattedRows: string[] = [];
-    for (const row of rows) {
+    const separator = '+' + columnWidths.map(w => '-'.repeat(w + 2)).join('+') + '+';
+    
+    // Add top border
+    formattedRows.push(separator);
+    
+    for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
+      const row = rows[rowIdx];
       const formattedCells: string[] = [];
+      
       for (let col = 0; col < row.length; col++) {
         const cell = row[col] || '';
-        const paddedCell = cell.padEnd(columnWidths[col], ' ');
+        const paddedCell = ' ' + cell.padEnd(columnWidths[col], ' ') + ' ';
         formattedCells.push(paddedCell);
       }
-      formattedRows.push(formattedCells.join('  ').trimEnd());
+      
+      formattedRows.push('|' + formattedCells.join('|') + '|');
+      
+      // Add separator after header row (first row)
+      if (rowIdx === 0 && rows.length > 1) {
+        formattedRows.push(separator);
+      }
     }
+    
+    // Add bottom border
+    formattedRows.push(separator);
     
     return formattedRows.join('\n');
   }
@@ -873,19 +1104,31 @@ export class DocumentProcessor {
     let result = '';
     let lastY = Infinity;
     let currentLine: string[] = [];
+    let lastWasSection = false;
     
     for (const item of sortedItems) {
       const yGap = Math.abs(lastY - item.y);
+      const isSection = this.isSectionHeader(item.text);
       
       if (yGap > 5) {
         // New line
         if (currentLine.length > 0) {
           const lineText = currentLine.join(' ');
+          const lineIsSection = this.isSectionHeader(lineText);
           
-          // Check if we should add paragraph break
-          if (yGap > 35 || this.shouldBreakParagraph(result, lineText, yGap)) {
+          if (lineIsSection) {
+            // Section header - add with extra spacing
+            result += (result.length > 0 ? '\n\n' : '') + lineText + '\n\n';
+            lastWasSection = true;
+          } else if (lastWasSection) {
+            // First line after section
+            result += lineText;
+            lastWasSection = false;
+          } else if (yGap > 35 || this.shouldBreakParagraph(result, lineText, yGap)) {
+            // Paragraph break
             result += (result.length > 0 ? '\n\n' : '') + lineText;
           } else {
+            // Continue same paragraph
             result += (result.length > 0 ? ' ' : '') + lineText;
           }
         }
@@ -900,7 +1143,12 @@ export class DocumentProcessor {
     
     // Add remaining line
     if (currentLine.length > 0) {
-      result += (result.length > 0 ? ' ' : '') + currentLine.join(' ');
+      const lineText = currentLine.join(' ');
+      if (this.isSectionHeader(lineText)) {
+        result += (result.length > 0 ? '\n\n' : '') + lineText;
+      } else {
+        result += (result.length > 0 ? ' ' : '') + lineText;
+      }
     }
     
     return result.trim();
