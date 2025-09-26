@@ -168,54 +168,50 @@ export class DocumentProcessor {
       
       const page = await pdf.getPage(pageNum);
       
-      // Enhanced text extraction with positioning and whitespace normalization
+      // Enhanced text extraction with positioning data
       const textContent = await page.getTextContent({
-        includeMarkedContent: true,    // Include accessibility markers
-        normalizeWhitespace: true      // Proper spacing
+        includeMarkedContent: true    // Include accessibility markers
       });
       
-      // Process text items with positioning data for better text assembly
+      // Process text items with enhanced positioning data for better formatting preservation
       const textItems = textContent.items.map((item: any) => ({
         text: item.str || '',
         x: item.transform ? item.transform[4] : 0,     // X position
         y: item.transform ? item.transform[5] : 0,     // Y position  
         width: item.width || 0,
         height: item.height || 0,
-        hasEOL: item.hasEOL || false  // End of line marker
+        hasEOL: item.hasEOL || false,  // End of line marker
+        fontName: item.fontName || '',
+        fontSize: item.transform ? item.transform[0] : 0
       }))
-      // Sort by reading order (top to bottom, left to right)
-      .sort((a, b) => {
-        const yDiff = Math.abs(b.y - a.y);
-        if (yDiff < 5) { // Same line (within 5 units)
-          return a.x - b.x; // Left to right
-        }
-        return b.y - a.y; // Top to bottom
-      })
       .filter(item => item.text.trim().length > 0); // Remove empty items
+
+      // Group items by approximate Y position (rows)
+      const rows = this.groupTextItemsByRows(textItems);
       
-      // Assemble text with proper spacing based on positioning
+      // Assemble text with enhanced formatting preservation
       let pageText = '';
-      for (let i = 0; i < textItems.length; i++) {
-        const current = textItems[i];
-        const next = textItems[i + 1];
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const nextRow = rows[i + 1];
         
-        pageText += current.text;
+        // Sort items in row by X position (left to right)
+        row.sort((a: any, b: any) => a.x - b.x);
         
-        // Add appropriate spacing based on positioning
-        if (next) {
-          const xGap = next.x - (current.x + current.width);
-          const yGap = Math.abs(next.y - current.y);
+        // Format the row with proper spacing
+        const rowText = this.formatRowWithTabularSpacing(row);
+        pageText += rowText;
+        
+        // Add appropriate line breaks between rows
+        if (nextRow) {
+          const yGap = Math.abs(nextRow[0].y - row[0].y);
           
-          if (yGap > 5) { // Different lines
+          // Larger gaps indicate section breaks or table spacing
+          if (yGap > 15) {
+            pageText += '\n\n';
+          } else {
             pageText += '\n';
-          } else if (xGap > 3) { // Same line, space needed
-            pageText += ' ';
           }
-        }
-        
-        // Add line break if end-of-line marker present
-        if (current.hasEOL) {
-          pageText += '\n';
         }
       }
       
@@ -279,5 +275,70 @@ export class DocumentProcessor {
     }
 
     return text.trim();
+  }
+
+  // Helper method to group text items by rows based on Y position
+  private groupTextItemsByRows(textItems: any[]): any[][] {
+    const tolerance = 5; // Y position tolerance for grouping into same row
+    const rows: any[][] = [];
+    
+    // Sort items by Y position first (top to bottom)
+    const sortedItems = [...textItems].sort((a, b) => b.y - a.y);
+    
+    for (const item of sortedItems) {
+      // Find existing row with similar Y position
+      let foundRow = false;
+      for (const row of rows) {
+        if (Math.abs(row[0].y - item.y) <= tolerance) {
+          row.push(item);
+          foundRow = true;
+          break;
+        }
+      }
+      
+      // Create new row if no similar Y position found
+      if (!foundRow) {
+        rows.push([item]);
+      }
+    }
+    
+    return rows;
+  }
+
+  // Helper method to format a row with proper tabular spacing
+  private formatRowWithTabularSpacing(row: any[]): string {
+    if (row.length === 0) return '';
+    if (row.length === 1) return row[0].text;
+    
+    let result = '';
+    
+    for (let i = 0; i < row.length; i++) {
+      const current = row[i];
+      const next = row[i + 1];
+      
+      result += current.text;
+      
+      if (next) {
+        const xGap = next.x - (current.x + current.width);
+        
+        // Determine appropriate spacing based on gap size
+        if (xGap > 50) {
+          // Large gap suggests table columns - use multiple spaces/tabs
+          result += '\t\t';
+        } else if (xGap > 20) {
+          // Medium gap - single tab
+          result += '\t';
+        } else if (xGap > 5) {
+          // Small gap - multiple spaces
+          result += '  ';
+        } else if (xGap > 0) {
+          // Tiny gap - single space
+          result += ' ';
+        }
+        // No space needed if gap is 0 or negative (overlapping/touching text)
+      }
+    }
+    
+    return result;
   }
 }
