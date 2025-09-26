@@ -83,7 +83,11 @@ export class ExportUtils {
 
   // Enhanced text export with improved table formatting
   public static exportAsEnhancedTXT(document: ProcessedDocument, tables?: TableStructure[]): void {
-    const enhancedText = this.generateEnhancedTextContent(document, tables);
+    // Use the already properly formatted text with tables if available
+    const docWithTables = document as any;
+    const textToExport = docWithTables.redactedTextWithTables || document.redactedText;
+    
+    const enhancedText = this.generateEnhancedTextContent(document, tables, textToExport);
     const blob = new Blob([enhancedText], { type: 'text/plain' });
     this.downloadFile(blob, `${this.getFileNameWithoutExtension(document.fileName)}_redacted_enhanced.txt`);
   }
@@ -216,21 +220,14 @@ export class ExportUtils {
 
   // Format detected tables as HTML tables
   private static formatTablesAsHTML(text: string, tables: TableStructure[]): string {
-    // This is a simplified approach - in practice, would need more sophisticated mapping
-    // For now, just highlight table regions and add basic table formatting
-    return text.replace(/^(\s*\S+\s+\S+.*?)$/gm, (match) => {
-      // Simple heuristic: if line contains multiple space-separated words, it might be a table row
-      const words = match.trim().split(/\s+/);
-      if (words.length >= 3) {
-        const cells = words.map(word => `<td>${word}</td>`).join('');
-        return `<table><tr>${cells}</tr></table>`;
-      }
-      return match;
-    });
+    // For now, just return the text as-is since tables are already formatted in the text
+    // The document processor already handles table formatting in the redactedTextWithTables
+    // Converting pre-formatted tables to HTML tables would require more sophisticated parsing
+    return text;
   }
 
   // Generate enhanced text content with better table formatting
-  private static generateEnhancedTextContent(document: ProcessedDocument, tables?: TableStructure[]): string {
+  private static generateEnhancedTextContent(document: ProcessedDocument, tables?: TableStructure[], textWithTables?: string): string {
     const timestamp = new Date().toLocaleString();
     
     let content = `REDACTED DOCUMENT - HIPAA/FERPA COMPLIANT
@@ -250,33 +247,19 @@ Total Redactions: ${document.detectedItems.length}
     content += `DOCUMENT CONTENT:\n`;
     content += `================\n\n`;
     
-    // Enhanced text formatting with better table preservation
-    content += this.formatTextWithEnhancedTables(document.redactedText, tables);
+    // Use the properly formatted text with tables if provided, otherwise use regular text
+    content += textWithTables || document.redactedText;
     
     return content;
   }
 
   // Enhanced text formatting that preserves table structure better
+  // DEPRECATED: This method was applying table formatting to all text
+  // Now we use the properly formatted text from DocumentProcessor instead
   private static formatTextWithEnhancedTables(text: string, tables?: TableStructure[]): string {
-    if (!tables || tables.length === 0) {
-      return text;
-    }
-
-    // Add table headers and borders for better readability
-    let formattedText = text;
-    
-    // Simple approach: add visual separators around table-like content
-    formattedText = formattedText.replace(/^(\s*\S+\s+\S+.*?)$/gm, (match) => {
-      const words = match.trim().split(/\s+/);
-      if (words.length >= 3) {
-        // Likely a table row - add better formatting
-        const paddedWords = words.map(word => word.padEnd(15, ' ')).join('| ');
-        return `| ${paddedWords}|`;
-      }
-      return match;
-    });
-    
-    return formattedText;
+    // This method is deprecated - we now use the text that already has proper table formatting
+    // from DocumentProcessor's reconstructTextWithTables method
+    return text;
   }
 
   // Generate CSV content from table structures

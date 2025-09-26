@@ -476,11 +476,18 @@ export class DocumentProcessor {
       const currentRow = rowGroups[i];
       const tableCandidate = this.analyzeTableCandidate(rowGroups, i, usedItems);
       
-      if (tableCandidate && tableCandidate.confidence > 0.6) {
-        tables.push(tableCandidate);
-        // Mark used rows
-        for (const cell of tableCandidate.cells) {
-          usedItems.add(cell.originalIndex);
+      if (tableCandidate && tableCandidate.confidence > 0.7) {
+        // Additional validation: check for consistent column spacing and table-like structure
+        const hasConsistentSpacing = this.validateTableSpacing(tableCandidate);
+        const hasTableStructure = this.validateTableStructure(rowGroups, i, tableCandidate);
+        
+        // Accept table if it has consistent spacing OR clear table structure
+        if (hasConsistentSpacing || hasTableStructure) {
+          tables.push(tableCandidate);
+          // Mark used rows
+          for (const cell of tableCandidate.cells) {
+            usedItems.add(cell.originalIndex);
+          }
         }
       }
     }
@@ -523,7 +530,7 @@ export class DocumentProcessor {
     if (startIdx >= rowGroups.length - 1) return null;
     
     const firstRow = rowGroups[startIdx];
-    if (firstRow.length < 2) return null; // Need at least 2 columns for a table
+    if (firstRow.length < 3) return null; // Need at least 3 columns for a table
     
     // Extract column positions from first row
     const columnPositions = firstRow.map(item => item.x).sort((a, b) => a - b);
@@ -566,8 +573,9 @@ export class DocumentProcessor {
       confidence += alignmentScore;
     }
     
-    // Require at least 2 rows and reasonable confidence
-    if (rowCount < 2 || confidence / rowCount < 0.5) return null;
+    // Require at least 3 rows and high confidence for actual tables
+    // Balance between avoiding false positives and detecting real tables
+    if (rowCount < 3 || confidence / rowCount < 0.75) return null;
     
     // Calculate table bounds
     const allX = tableCells.map(cell => cell.x);
@@ -591,6 +599,78 @@ export class DocumentProcessor {
     };
   }
 
+  // Validate table has table-like structure (headers, data rows, etc.)
+  private validateTableStructure(rowGroups: TextItem[][], startIdx: number, table: TableStructure): boolean {
+    // Check for table-like characteristics
+    if (startIdx >= rowGroups.length) return false;
+    
+    const firstRow = rowGroups[startIdx];
+    
+    // Check if first row looks like headers (shorter text, consistent length)
+    const avgFirstRowLength = firstRow.reduce((sum, item) => sum + item.text.length, 0) / firstRow.length;
+    const hasHeaderLikeFirstRow = avgFirstRowLength < 20;
+    
+    // Check for numeric data in cells (common in tables)
+    const hasNumericData = table.cells.some(cell => /\d+/.test(cell.text));
+    
+    // Check for consistent cell text lengths within columns
+    const columnTextLengths: number[][] = [];
+    for (let col = 0; col < table.columns; col++) {
+      columnTextLengths[col] = [];
+    }
+    
+    for (const cell of table.cells) {
+      if (cell.column < columnTextLengths.length) {
+        columnTextLengths[cell.column].push(cell.text.length);
+      }
+    }
+    
+    // Calculate consistency of text lengths in columns
+    let consistentColumns = 0;
+    for (const lengths of columnTextLengths) {
+      if (lengths.length > 1) {
+        const avg = lengths.reduce((a, b) => a + b, 0) / lengths.length;
+        const variance = lengths.reduce((sum, len) => sum + Math.pow(len - avg, 2), 0) / lengths.length;
+        if (variance < 100) consistentColumns++;
+      }
+    }
+    
+    // Table should have some table-like characteristics
+    const hasTableCharacteristics = 
+      (hasHeaderLikeFirstRow && table.rows > 2) ||
+      (hasNumericData && consistentColumns > table.columns / 2) ||
+      (table.rows >= 4 && table.columns >= 3 && consistentColumns > 1);
+    
+    return hasTableCharacteristics;
+  }
+  
+  // Validate table has consistent column spacing (not just random text)
+  private validateTableSpacing(table: TableStructure): boolean {
+    // Check if columns have consistent spacing patterns
+    const columnGaps: number[] = [];
+    
+    // Calculate average gaps between columns
+    for (let row = 0; row < Math.min(3, table.rows); row++) {
+      const rowCells = table.cells.filter(c => c.row === row).sort((a, b) => a.column - b.column);
+      
+      for (let i = 1; i < rowCells.length; i++) {
+        const gap = rowCells[i].x - (rowCells[i-1].x + rowCells[i-1].width);
+        columnGaps.push(gap);
+      }
+    }
+    
+    if (columnGaps.length === 0) return false;
+    
+    // Calculate standard deviation of gaps
+    const avgGap = columnGaps.reduce((a, b) => a + b, 0) / columnGaps.length;
+    const variance = columnGaps.reduce((sum, gap) => sum + Math.pow(gap - avgGap, 2), 0) / columnGaps.length;
+    const stdDev = Math.sqrt(variance);
+    
+    // Tables should have consistent gaps (low standard deviation)
+    // Regular text will have highly variable gaps
+    return stdDev < 20 && avgGap > 10; // Gaps should be consistent and meaningful
+  }
+  
   // Align text items to detected column positions
   private alignItemsToColumns(items: TextItem[], columnPositions: number[], tolerance: number): (TextItem | null)[] {
     const aligned: (TextItem | null)[] = new Array(columnPositions.length).fill(null);
@@ -618,44 +698,77 @@ export class DocumentProcessor {
 
   // Reconstruct text with preserved table structure
   private reconstructTextWithTables(textItems: TextItem[], tables: TableStructure[]): string {
-    const usedIndices = new Set<number>();
-    
-    // Mark table cells as used
-    for (const table of tables) {
-      for (const cell of table.cells) {
-        usedIndices.add(cell.originalIndex);
-      }
+    // If no tables detected, return normal text flow
+    if (!tables || tables.length === 0) {
+      return this.reconstructNormalText(textItems);
     }
     
-    let result = '';
+    // Create a map of which text items belong to which table
+    const itemToTableMap = new Map<number, number>();
+    const processedTables = new Set<number>();
     
-    // Process tables and non-table text in document order
+    // Map each text item to its table (if any)
+    textItems.forEach((item, index) => {
+      for (let tableIdx = 0; tableIdx < tables.length; tableIdx++) {
+        const table = tables[tableIdx];
+        // Check if item falls within table bounds
+        if (item.x >= table.bounds.x && 
+            item.x <= table.bounds.x + table.bounds.width &&
+            item.y <= table.bounds.y &&
+            item.y >= table.bounds.y - table.bounds.height) {
+          itemToTableMap.set(index, tableIdx);
+          break;
+        }
+      }
+    });
+    
+    let result = '';
     const sortedItems = textItems.map((item, index) => ({ item, index }))
       .sort((a, b) => b.item.y - a.item.y); // Top to bottom
     
     let lastY = Infinity;
+    let currentParagraph: string[] = [];
     
     for (const { item, index } of sortedItems) {
-      // Check if this position is part of a table
-      const table = tables.find(t => 
-        t.cells.some(cell => Math.abs(cell.y - item.y) < 5)
-      );
+      const tableIdx = itemToTableMap.get(index);
       
-      if (table && usedIndices.has(index)) {
-        // Skip individual items that are part of tables - we'll add the full table
-        if (Math.abs(lastY - item.y) > 10) { // New row
-          const tableText = this.formatTableAsText(table);
-          result += tableText + '\n\n';
-          lastY = item.y;
+      if (tableIdx !== undefined && !processedTables.has(tableIdx)) {
+        // First item of a table - add the whole table
+        if (currentParagraph.length > 0) {
+          result += currentParagraph.join(' ') + '\n\n';
+          currentParagraph = [];
         }
-      } else if (!usedIndices.has(index)) {
-        // Add non-table text
-        if (Math.abs(lastY - item.y) > 10) {
-          result += '\n';
+        
+        const table = tables[tableIdx];
+        result += this.formatTableAsText(table) + '\n\n';
+        processedTables.add(tableIdx);
+        lastY = item.y;
+      } else if (tableIdx === undefined) {
+        // Regular text - preserve paragraph flow
+        const yGap = Math.abs(lastY - item.y);
+        
+        if (yGap > 35) {
+          // Large gap - new paragraph
+          if (currentParagraph.length > 0) {
+            result += currentParagraph.join(' ') + '\n\n';
+            currentParagraph = [];
+          }
+        } else if (yGap > 15) {
+          // Medium gap - might be new line
+          if (currentParagraph.length > 0) {
+            result += currentParagraph.join(' ') + '\n';
+            currentParagraph = [];
+          }
         }
-        result += item.text + ' ';
+        
+        currentParagraph.push(item.text);
         lastY = item.y;
       }
+    }
+    
+    // Add any remaining paragraph
+    if (currentParagraph.length > 0) {
+      result += currentParagraph.join(' ');
     }
     
     return result.trim();
@@ -745,5 +858,51 @@ export class DocumentProcessor {
     }
     
     return false;
+  }
+  
+  // Reconstruct normal text flow for non-table content
+  private reconstructNormalText(textItems: TextItem[]): string {
+    const sortedItems = [...textItems].sort((a, b) => {
+      const yDiff = b.y - a.y; // Top to bottom
+      if (Math.abs(yDiff) < 5) {
+        return a.x - b.x; // Left to right for same line
+      }
+      return yDiff;
+    });
+    
+    let result = '';
+    let lastY = Infinity;
+    let currentLine: string[] = [];
+    
+    for (const item of sortedItems) {
+      const yGap = Math.abs(lastY - item.y);
+      
+      if (yGap > 5) {
+        // New line
+        if (currentLine.length > 0) {
+          const lineText = currentLine.join(' ');
+          
+          // Check if we should add paragraph break
+          if (yGap > 35 || this.shouldBreakParagraph(result, lineText, yGap)) {
+            result += (result.length > 0 ? '\n\n' : '') + lineText;
+          } else {
+            result += (result.length > 0 ? ' ' : '') + lineText;
+          }
+        }
+        currentLine = [item.text];
+      } else {
+        // Same line
+        currentLine.push(item.text);
+      }
+      
+      lastY = item.y;
+    }
+    
+    // Add remaining line
+    if (currentLine.length > 0) {
+      result += (result.length > 0 ? ' ' : '') + currentLine.join(' ');
+    }
+    
+    return result.trim();
   }
 }
