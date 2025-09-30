@@ -29,6 +29,8 @@ export default function Home() {
     hipaaCategories: new Set<PHICategory>(['names', 'addresses', 'dates', 'phone', 'email', 'ssn', 'medical']),
     ferpaCategories: new Set<FERPACategory>(['student-id', 'institutions', 'grades', 'parent-info']),
     customNames: [],
+    firstNames: [],
+    lastNames: [],
     customTerms: [],
     schoolNames: [],
     teacherNames: [],
@@ -297,7 +299,7 @@ export default function Home() {
                 {/* Document Comparison Section */}
                 {processedDocument && !showVisualEditor && (
                   <section className="mb-8">
-                    <DocumentComparison document={processedDocument} />
+                    <DocumentComparison processedDoc={processedDocument} />
                   </section>
                 )}
 

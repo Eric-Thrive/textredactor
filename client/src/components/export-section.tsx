@@ -2,12 +2,12 @@ import React from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Download, FileText, FileDown, Code, Info, Globe, Table } from 'lucide-react';
-import { ProcessedDocumentWithTables } from '@/types/document';
+import { ProcessedDocument, ProcessedDocumentWithTables } from '@/types/document';
 import { ExportUtils } from '@/lib/export-utils';
 import { useToast } from '@/hooks/use-toast';
 
 interface ExportSectionProps {
-  document: ProcessedDocumentWithTables;
+  document: ProcessedDocument | ProcessedDocumentWithTables;
 }
 
 export function ExportSection({ document }: ExportSectionProps) {
@@ -16,7 +16,7 @@ export function ExportSection({ document }: ExportSectionProps) {
   const handleExportTXT = async () => {
     try {
       // Use enhanced TXT export if tables are present
-      if (document.tables && document.tables.length > 0) {
+      if ('tables' in document && document.tables && document.tables.length > 0) {
         ExportUtils.exportAsEnhancedTXT(document, document.tables);
         toast({
           title: "Export Successful",
@@ -56,7 +56,8 @@ export function ExportSection({ document }: ExportSectionProps) {
 
   const handleExportHTML = async () => {
     try {
-      ExportUtils.exportAsHTML(document, document.tables);
+      const tables = 'tables' in document ? document.tables : undefined;
+      ExportUtils.exportAsHTML(document, tables);
       toast({
         title: "Export Successful",
         description: "Document exported as HTML with preserved table structure",
@@ -72,7 +73,7 @@ export function ExportSection({ document }: ExportSectionProps) {
 
   const handleExportCSV = async () => {
     try {
-      if (!document.tables || document.tables.length === 0) {
+      if (!('tables' in document) || !document.tables || document.tables.length === 0) {
         toast({
           title: "No Tables Found",
           description: "No tables detected in document for CSV export",
@@ -125,7 +126,7 @@ export function ExportSection({ document }: ExportSectionProps) {
             data-testid="button-export-txt"
           >
             <FileText className="mr-2 h-4 w-4" />
-            {document.tables && document.tables.length > 0 ? 'Enhanced TXT' : 'Export as TXT'}
+            {'tables' in document && document.tables && document.tables.length > 0 ? 'Enhanced TXT' : 'Export as TXT'}
           </Button>
           
           <Button
@@ -146,7 +147,7 @@ export function ExportSection({ document }: ExportSectionProps) {
             Export as PDF
           </Button>
           
-          {document.tables && document.tables.length > 0 && (
+          {'tables' in document && document.tables && document.tables.length > 0 && (
             <Button
               onClick={handleExportCSV}
               variant="outline"
@@ -179,7 +180,7 @@ export function ExportSection({ document }: ExportSectionProps) {
             <li>• CSV export extracts table data for spreadsheet analysis</li>
             <li>• PDF export creates a new compliant document</li>
             <li>• Detection report includes categorized findings for audit purposes</li>
-            {document.tables && document.tables.length > 0 && (
+            {'tables' in document && document.tables && document.tables.length > 0 && (
               <li className="text-blue-600 font-medium">• {document.tables.length} table(s) detected and preserved</li>
             )}
           </ul>
