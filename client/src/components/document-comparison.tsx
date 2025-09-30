@@ -33,7 +33,8 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
   const totalDetections = processedDoc.detectedItems.length;
   
   // Use table-aware text if available
-  const originalDisplayText = 'originalTextWithTables' in processedDoc && processedDoc.originalTextWithTables 
+  const hasEnhancedFormat = 'originalTextWithTables' in processedDoc && processedDoc.originalTextWithTables;
+  const originalDisplayText = hasEnhancedFormat
     ? processedDoc.originalTextWithTables 
     : processedDoc.originalText;
 
@@ -342,6 +343,11 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
               <Badge variant="destructive" className="ml-2">
                 Contains PHI/PII
               </Badge>
+              {hasEnhancedFormat && (
+                <Badge variant="outline" className="ml-2 border-blue-500 text-blue-600">
+                  Enhanced Format
+                </Badge>
+              )}
             </div>
             <div className="text-xs text-muted-foreground mb-2">
               Select text to manually redact it
@@ -368,6 +374,11 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
                 <Badge variant="default" className="ml-2 bg-green-100 text-green-800">
                   HIPAA/FERPA Compliant
                 </Badge>
+                {hasEnhancedFormat && (
+                  <Badge variant="outline" className="ml-2 border-blue-500 text-blue-600">
+                    Enhanced Format
+                  </Badge>
+                )}
               </div>
               <Button
                 variant="outline"
