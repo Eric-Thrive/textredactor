@@ -3,30 +3,117 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Eye, AlertTriangle, Copy, Check } from 'lucide-react';
-import { ProcessedDocument, ProcessedDocumentWithTables, DetectionSummary } from '@/types/document';
+import { ProcessedDocument, ProcessedDocumentWithTables, DetectionSummary, DetectedItem } from '@/types/document';
 import { ExportUtils } from '@/lib/export-utils';
 import { useToast } from '@/hooks/use-toast';
 
 interface DocumentComparisonProps {
-  document: ProcessedDocument | ProcessedDocumentWithTables;
+  processedDoc: ProcessedDocument | ProcessedDocumentWithTables;
 }
 
-export function DocumentComparison({ document }: DocumentComparisonProps) {
+interface ManualRedaction {
+  startIndex: number;
+  endIndex: number;
+  text: string;
+}
+
+export function DocumentComparison({ processedDoc: processedDoc }: DocumentComparisonProps) {
   const { toast } = useToast();
   const [copied, setCopied] = React.useState(false);
-  const detectionSummary = ExportUtils.generateDetectionSummary(document);
-  const totalDetections = document.detectedItems.length;
+  const [activeRedactions, setActiveRedactions] = React.useState<Set<number>>(
+    new Set(processedDoc.detectedItems.map((_, index) => index))
+  );
+  const [manualRedactions, setManualRedactions] = React.useState<ManualRedaction[]>([]);
+  
+  const originalRef = React.useRef<HTMLDivElement>(null);
+  const redactedRef = React.useRef<HTMLDivElement>(null);
+  const isSyncing = React.useRef(false);
+  
+  const detectionSummary = ExportUtils.generateDetectionSummary(processedDoc);
+  const totalDetections = processedDoc.detectedItems.length;
   
   // Use table-aware text if available
-  const originalDisplayText = 'originalTextWithTables' in document && document.originalTextWithTables 
-    ? document.originalTextWithTables 
-    : document.originalText;
-  const redactedDisplayText = 'redactedTextWithTables' in document && document.redactedTextWithTables 
-    ? document.redactedTextWithTables 
-    : document.redactedText;
+  const originalDisplayText = 'originalTextWithTables' in processedDoc && processedDoc.originalTextWithTables 
+    ? processedDoc.originalTextWithTables 
+    : processedDoc.originalText;
+
+  // Synchronized scrolling
+  React.useEffect(() => {
+    const originalEl = originalRef.current;
+    const redactedEl = redactedRef.current;
+    
+    if (!originalEl || !redactedEl) return;
+    
+    const syncScroll = (source: HTMLDivElement, target: HTMLDivElement) => {
+      if (isSyncing.current) return;
+      isSyncing.current = true;
+      
+      const scrollPercentage = source.scrollTop / (source.scrollHeight - source.clientHeight);
+      target.scrollTop = scrollPercentage * (target.scrollHeight - target.clientHeight);
+      
+      requestAnimationFrame(() => {
+        isSyncing.current = false;
+      });
+    };
+    
+    const handleOriginalScroll = () => syncScroll(originalEl, redactedEl);
+    const handleRedactedScroll = () => syncScroll(redactedEl, originalEl);
+    
+    originalEl.addEventListener('scroll', handleOriginalScroll);
+    redactedEl.addEventListener('scroll', handleRedactedScroll);
+    
+    return () => {
+      originalEl.removeEventListener('scroll', handleOriginalScroll);
+      redactedEl.removeEventListener('scroll', handleRedactedScroll);
+    };
+  }, []);
   
+  // Generate redacted text dynamically based on active redactions
+  const generateRedactedText = React.useMemo(() => {
+    // Combine auto-detected and manual redactions
+    const allRedactions: Array<{ start: number; end: number; id: string; isManual: boolean }> = [];
+    
+    // Add active auto-detected redactions
+    processedDoc.detectedItems.forEach((item, index) => {
+      if (activeRedactions.has(index)) {
+        allRedactions.push({
+          start: item.startIndex,
+          end: item.endIndex,
+          id: `auto-${index}`,
+          isManual: false
+        });
+      }
+    });
+    
+    // Add manual redactions
+    manualRedactions.forEach((item, index) => {
+      allRedactions.push({
+        start: item.startIndex,
+        end: item.endIndex,
+        id: `manual-${index}`,
+        isManual: true
+      });
+    });
+    
+    // Sort by start index
+    allRedactions.sort((a, b) => a.start - b.start);
+    
+    // Build redacted text
+    let result = '';
+    let lastIndex = 0;
+    
+    for (const redaction of allRedactions) {
+      result += originalDisplayText.slice(lastIndex, redaction.start);
+      result += '[REDACTED]';
+      lastIndex = redaction.end;
+    }
+    result += originalDisplayText.slice(lastIndex);
+    
+    return result;
+  }, [originalDisplayText, activeRedactions, manualRedactions, processedDoc.detectedItems]);
+
   const handleCopyRedacted = () => {
-    navigator.clipboard.writeText(redactedDisplayText);
+    navigator.clipboard.writeText(generateRedactedText);
     setCopied(true);
     toast({
       title: 'Copied to clipboard',
@@ -35,17 +122,186 @@ export function DocumentComparison({ document }: DocumentComparisonProps) {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  // Handle clicking on [REDACTED] to undo
+  const handleRedactionClick = (redactionIndex: number) => {
+    setActiveRedactions(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(redactionIndex)) {
+        newSet.delete(redactionIndex);
+        toast({
+          title: 'Redaction restored',
+          description: 'The original text has been restored. Click again to re-redact.',
+        });
+      } else {
+        newSet.add(redactionIndex);
+        toast({
+          title: 'Text redacted',
+          description: 'The text has been redacted again.',
+        });
+      }
+      return newSet;
+    });
+  };
+
+  // Handle text selection for manual redaction
+  const handleTextSelection = () => {
+    const selection = window.getSelection();
+    if (!selection || selection.toString().trim().length === 0) return;
+    
+    const selectedText = selection.toString();
+    const range = selection.getRangeAt(0);
+    
+    // Get the container element
+    const container = originalRef.current?.querySelector('[data-testid="original-text"]');
+    if (!container) return;
+    
+    // Calculate the actual offset in the text by walking through text nodes
+    let startIndex = 0;
+    let endIndex = 0;
+    
+    try {
+      // Create a range from the start of the container to the selection start
+      const preRange = document.createRange();
+      preRange.setStart(container, 0);
+      preRange.setEnd(range.startContainer, range.startOffset);
+      
+      // The length of the pre-range text is our start index
+      startIndex = preRange.toString().length;
+      endIndex = startIndex + selectedText.length;
+    } catch (e) {
+      // Fallback to indexOf if DOM range calculation fails
+      startIndex = originalDisplayText.indexOf(selectedText);
+      if (startIndex === -1) {
+        toast({
+          title: 'Selection error',
+          description: 'Could not determine the position of the selected text.',
+          variant: 'destructive'
+        });
+        return;
+      }
+      endIndex = startIndex + selectedText.length;
+    }
+    
+    // Check if this overlaps with existing redactions
+    const overlaps = manualRedactions.some(
+      r => (startIndex < r.endIndex && endIndex > r.startIndex)
+    ) || processedDoc.detectedItems.some(
+      item => (startIndex < item.endIndex && endIndex > item.startIndex)
+    );
+    
+    if (overlaps) {
+      toast({
+        title: 'Selection overlaps',
+        description: 'This text is already redacted or overlaps with a redaction.',
+        variant: 'destructive'
+      });
+      return;
+    }
+    
+    setManualRedactions(prev => [...prev, { startIndex, endIndex, text: selectedText }]);
+    toast({
+      title: 'Manual redaction added',
+      description: `"${selectedText.slice(0, 30)}${selectedText.length > 30 ? '...' : ''}" has been redacted.`,
+    });
+    
+    // Clear selection
+    selection.removeAllRanges();
+  };
+
   const renderRedactedText = (text: string) => {
-    return text.split('[REDACTED]').map((part, index, array) => (
-      <span key={index}>
-        {part}
-        {index < array.length - 1 && (
-          <span className="bg-destructive/20 px-1 py-0.5 rounded text-destructive font-semibold text-xs">
+    const parts: JSX.Element[] = [];
+    
+    // Combine auto-detected and manual redactions with their active state
+    const allRedactionsWithState: Array<{ 
+      start: number; 
+      end: number; 
+      id: string; 
+      isActive: boolean;
+      autoIndex: number | null;
+    }> = [];
+    
+    // Add auto-detected redactions with their active state
+    processedDoc.detectedItems.forEach((item, index) => {
+      allRedactionsWithState.push({
+        start: item.startIndex,
+        end: item.endIndex,
+        id: `auto-${index}`,
+        isActive: activeRedactions.has(index),
+        autoIndex: index
+      });
+    });
+    
+    // Add manual redactions (always active)
+    manualRedactions.forEach((item, index) => {
+      allRedactionsWithState.push({
+        start: item.startIndex,
+        end: item.endIndex,
+        id: `manual-${index}`,
+        isActive: true,
+        autoIndex: null
+      });
+    });
+    
+    // Sort by start index
+    allRedactionsWithState.sort((a, b) => a.start - b.start);
+    
+    // Build the rendered text with clickable elements
+    let currentIndex = 0;
+    
+    for (let i = 0; i < allRedactionsWithState.length; i++) {
+      const redaction = allRedactionsWithState[i];
+      
+      // Add text before this redaction
+      if (redaction.start > currentIndex) {
+        parts.push(
+          <span key={`text-${i}`}>
+            {originalDisplayText.slice(currentIndex, redaction.start)}
+          </span>
+        );
+      }
+      
+      // Add the redaction (either as [REDACTED] or as clickable original text)
+      if (redaction.isActive) {
+        // Show [REDACTED] - clickable to restore
+        parts.push(
+          <span
+            key={`redaction-${i}`}
+            className="bg-destructive/20 px-1 py-0.5 rounded text-destructive font-semibold text-xs cursor-pointer hover:bg-destructive/30 transition-colors"
+            onClick={() => redaction.autoIndex !== null && handleRedactionClick(redaction.autoIndex)}
+            data-testid={`redaction-${i}`}
+          >
             [REDACTED]
           </span>
-        )}
-      </span>
-    ));
+        );
+      } else {
+        // Show original text - clickable to re-redact
+        const originalText = originalDisplayText.slice(redaction.start, redaction.end);
+        parts.push(
+          <span
+            key={`restored-${i}`}
+            className="bg-green-100 dark:bg-green-900 px-1 py-0.5 rounded text-green-800 dark:text-green-200 font-semibold text-xs cursor-pointer hover:bg-green-200 dark:hover:bg-green-800 transition-colors"
+            onClick={() => redaction.autoIndex !== null && handleRedactionClick(redaction.autoIndex)}
+            data-testid={`restored-${i}`}
+            title="Click to re-redact"
+          >
+            {originalText}
+          </span>
+        );
+      }
+      
+      currentIndex = redaction.end;
+    }
+    
+    // Add remaining text
+    if (currentIndex < originalDisplayText.length) {
+      parts.push(
+        <span key="text-final">
+          {originalDisplayText.slice(currentIndex)}
+        </span>
+      );
+    }
+    
+    return parts;
   };
 
   return (
@@ -87,10 +343,17 @@ export function DocumentComparison({ document }: DocumentComparisonProps) {
                 Contains PHI/PII
               </Badge>
             </div>
-            <div className="bg-muted border border-border rounded-lg p-4 h-96 overflow-y-auto">
+            <div className="text-xs text-muted-foreground mb-2">
+              Select text to manually redact it
+            </div>
+            <div 
+              ref={originalRef}
+              className="bg-muted border border-border rounded-lg p-4 h-96 overflow-y-auto"
+            >
               <div 
-                className="font-mono text-sm text-muted-foreground whitespace-pre-wrap"
+                className="font-mono text-sm text-muted-foreground whitespace-pre-wrap select-text"
                 data-testid="original-text"
+                onMouseUp={handleTextSelection}
               >
                 {originalDisplayText}
               </div>
@@ -120,12 +383,18 @@ export function DocumentComparison({ document }: DocumentComparisonProps) {
                 <span className="ml-2">{copied ? 'Copied' : 'Copy'}</span>
               </Button>
             </div>
-            <div className="bg-muted border border-border rounded-lg p-4 h-96 overflow-y-auto">
+            <div className="text-xs text-muted-foreground mb-2">
+              Click [REDACTED] to restore • Click restored text (green) to re-redact
+            </div>
+            <div 
+              ref={redactedRef}
+              className="bg-muted border border-border rounded-lg p-4 h-96 overflow-y-auto"
+            >
               <div 
                 className="font-mono text-sm text-muted-foreground whitespace-pre-wrap"
                 data-testid="redacted-text"
               >
-                {renderRedactedText(redactedDisplayText)}
+                {renderRedactedText(generateRedactedText)}
               </div>
             </div>
           </div>
