@@ -339,6 +339,8 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
           {/* Original Text */}
           <div>
             <div className="flex items-center mb-3">
+              <h3 className="text-md font-medium">Original Document</h3>
+            </div>
             <div 
               ref={originalRef}
               className="bg-muted border border-border rounded-lg p-4 h-96 overflow-y-auto"
