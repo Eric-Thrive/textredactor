@@ -15,6 +15,12 @@ interface ManualRedaction {
   startIndex: number;
   endIndex: number;
   text: string;
+  term: string; // The original term that was selected
+}
+
+interface PendingSelection {
+  text: string;
+  count: number; // Number of instances found
 }
 
 export function DocumentComparison({ processedDoc: processedDoc }: DocumentComparisonProps) {
@@ -24,6 +30,7 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
     new Set(processedDoc.detectedItems.map((_, index) => index))
   );
   const [manualRedactions, setManualRedactions] = React.useState<ManualRedaction[]>([]);
+  const [pendingSelection, setPendingSelection] = React.useState<PendingSelection | null>(null);
   
   const originalRef = React.useRef<HTMLDivElement>(null);
   const redactedRef = React.useRef<HTMLDivElement>(null);
@@ -144,81 +151,123 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
     });
   };
 
-  // Handle clicking on manual redaction to undo it
+  // Handle clicking on manual redaction to remove all instances of that term
   const handleManualRedactionClick = (manualIndex: number) => {
     setManualRedactions(prev => {
       const removed = prev[manualIndex];
+      const term = removed.term;
+      // Remove all redactions with the same term
+      const filtered = prev.filter(r => r.term !== term);
+      const removedCount = prev.length - filtered.length;
       toast({
         title: 'Manual redaction removed',
-        description: `"${removed.text.slice(0, 30)}${removed.text.length > 30 ? '...' : ''}" has been restored.`,
+        description: `Removed ${removedCount} instance${removedCount > 1 ? 's' : ''} of "${term.slice(0, 30)}${term.length > 30 ? '...' : ''}".`,
       });
-      return prev.filter((_, index) => index !== manualIndex);
+      return filtered;
     });
   };
 
-  // Handle text selection for manual redaction
-  const handleTextSelection = () => {
-    const selection = window.getSelection();
-    if (!selection || selection.toString().trim().length === 0) return;
+  // Find all non-overlapping instances of a term in the document
+  const findAllInstances = (term: string): Array<{start: number; end: number}> => {
+    if (!term || term.length === 0) return [];
     
-    const selectedText = selection.toString();
-    const range = selection.getRangeAt(0);
+    const instances: Array<{start: number; end: number}> = [];
+    let searchStart = 0;
     
-    // Get the container element
-    const container = originalRef.current?.querySelector('[data-testid="original-text"]');
-    if (!container) return;
-    
-    // Calculate the actual offset in the text by walking through text nodes
-    let startIndex = 0;
-    let endIndex = 0;
-    
-    try {
-      // Create a range from the start of the container to the selection start
-      const preRange = document.createRange();
-      preRange.setStart(container, 0);
-      preRange.setEnd(range.startContainer, range.startOffset);
+    while (searchStart < originalDisplayText.length) {
+      const index = originalDisplayText.indexOf(term, searchStart);
+      if (index === -1) break;
       
-      // The length of the pre-range text is our start index
-      startIndex = preRange.toString().length;
-      endIndex = startIndex + selectedText.length;
-    } catch (e) {
-      // Fallback to indexOf if DOM range calculation fails
-      startIndex = originalDisplayText.indexOf(selectedText);
-      if (startIndex === -1) {
-        toast({
-          title: 'Selection error',
-          description: 'Could not determine the position of the selected text.',
-          variant: 'destructive'
-        });
-        return;
-      }
-      endIndex = startIndex + selectedText.length;
+      instances.push({
+        start: index,
+        end: index + term.length
+      });
+      searchStart = index + term.length; // Move past this occurrence (non-overlapping)
     }
     
-    // Check if this overlaps with existing redactions
-    const overlaps = manualRedactions.some(
-      r => (startIndex < r.endIndex && endIndex > r.startIndex)
-    ) || processedDoc.detectedItems.some(
-      item => (startIndex < item.endIndex && endIndex > item.startIndex)
-    );
+    return instances;
+  };
+
+  // Handle text selection for manual redaction (now just stores pending selection)
+  const handleTextSelection = () => {
+    const selection = window.getSelection();
+    if (!selection || selection.toString().trim().length === 0) {
+      setPendingSelection(null);
+      return;
+    }
     
-    if (overlaps) {
+    const selectedText = selection.toString().trim();
+    
+    // Find all instances of this text
+    const instances = findAllInstances(selectedText);
+    
+    if (instances.length === 0) {
       toast({
-        title: 'Selection overlaps',
-        description: 'This text is already redacted or overlaps with a redaction.',
+        title: 'Selection error',
+        description: 'Could not find the selected text in the document.',
         variant: 'destructive'
       });
       return;
     }
     
-    setManualRedactions(prev => [...prev, { startIndex, endIndex, text: selectedText }]);
-    toast({
-      title: 'Manual redaction added',
-      description: `"${selectedText.slice(0, 30)}${selectedText.length > 30 ? '...' : ''}" has been redacted.`,
+    // Check if any instance overlaps with ACTIVE redactions
+    const hasOverlap = instances.some(instance => {
+      // Check against manual redactions
+      const overlapManual = manualRedactions.some(
+        r => (instance.start < r.endIndex && instance.end > r.startIndex)
+      );
+      // Check against ACTIVE auto-detected redactions only
+      const overlapAuto = processedDoc.detectedItems.some((item, index) => 
+        activeRedactions.has(index) && (instance.start < item.endIndex && instance.end > item.startIndex)
+      );
+      return overlapManual || overlapAuto;
     });
     
+    if (hasOverlap) {
+      toast({
+        title: 'Selection overlaps',
+        description: 'One or more instances of this text are already redacted.',
+        variant: 'destructive'
+      });
+      return;
+    }
+    
+    setPendingSelection({
+      text: selectedText,
+      count: instances.length
+    });
+  };
+
+  // Confirm and redact all instances of the pending selection
+  const confirmRedaction = () => {
+    if (!pendingSelection) return;
+    
+    const instances = findAllInstances(pendingSelection.text);
+    const newRedactions: ManualRedaction[] = instances.map(instance => ({
+      startIndex: instance.start,
+      endIndex: instance.end,
+      text: originalDisplayText.slice(instance.start, instance.end),
+      term: pendingSelection.text
+    }));
+    
+    setManualRedactions(prev => [...prev, ...newRedactions]);
+    toast({
+      title: 'Manual redaction added',
+      description: `Redacted ${instances.length} instance${instances.length > 1 ? 's' : ''} of "${pendingSelection.text.slice(0, 30)}${pendingSelection.text.length > 30 ? '...' : ''}".`,
+    });
+    
+    setPendingSelection(null);
+    
     // Clear selection
-    selection.removeAllRanges();
+    const selection = window.getSelection();
+    if (selection) selection.removeAllRanges();
+  };
+
+  // Cancel pending selection
+  const cancelSelection = () => {
+    setPendingSelection(null);
+    const selection = window.getSelection();
+    if (selection) selection.removeAllRanges();
   };
 
   const renderRedactedText = (text: string) => {
@@ -358,13 +407,44 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
         {/* Before/After Comparison - Side by side */}
         <div className="grid grid-cols-2 gap-6">
           {/* Original Text */}
-          <div className="flex flex-col">
+          <div className="flex flex-col relative">
             <div className="flex items-center justify-between mb-3 h-8">
               <h3 className="text-md font-medium">Original Document</h3>
             </div>
             <div className="text-xs text-muted-foreground mb-2 h-4">
               Select text to manually redact
             </div>
+            
+            {/* Pending Selection Confirmation */}
+            {pendingSelection && (
+              <div className="absolute top-14 left-0 right-0 z-10 flex justify-center">
+                <div className="bg-primary text-primary-foreground px-4 py-3 rounded-lg shadow-lg border border-border flex items-center gap-3 animate-in fade-in slide-in-from-top-2">
+                  <div className="text-sm">
+                    <span className="font-semibold">"{pendingSelection.text.slice(0, 30)}{pendingSelection.text.length > 30 ? '...' : ''}"</span>
+                    <span className="ml-2">({pendingSelection.count} instance{pendingSelection.count > 1 ? 's' : ''})</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={confirmRedaction}
+                      data-testid="button-confirm-redaction"
+                    >
+                      Redact All
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={cancelSelection}
+                      data-testid="button-cancel-redaction"
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
+            
             <div 
               ref={originalRef}
               className="bg-muted border border-border rounded-lg p-4 h-96 overflow-y-auto"
@@ -410,7 +490,7 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
               </Button>
             </div>
             <div className="text-xs text-muted-foreground mb-2 h-4">
-              Click [REDACTED] to restore • Click restored text (green) to re-redact
+              Click auto [REDACTED] to restore • Click manual [REDACTED] to remove all instances
             </div>
             <div 
               ref={redactedRef}
