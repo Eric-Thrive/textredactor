@@ -990,114 +990,9 @@ export class DocumentProcessor {
       return this.reconstructNormalText(textItems);
     }
     
-    // Create a map of which text items belong to which table
-    const itemToTableMap = new Map<number, number>();
-    const processedTables = new Set<number>();
-    
-    // Map each text item to its table (if any)
-    textItems.forEach((item, index) => {
-      for (let tableIdx = 0; tableIdx < tables.length; tableIdx++) {
-        const table = tables[tableIdx];
-        // Check if item falls within table bounds
-        if (item.x >= table.bounds.x && 
-            item.x <= table.bounds.x + table.bounds.width &&
-            item.y <= table.bounds.y &&
-            item.y >= table.bounds.y - table.bounds.height) {
-          itemToTableMap.set(index, tableIdx);
-          break;
-        }
-      }
-    });
-    
-    let result = '';
-    const sortedItems = textItems.map((item, index) => ({ item, index }))
-      .sort((a, b) => b.item.y - a.item.y); // Top to bottom
-    
-    let lastY = Infinity;
-    let currentParagraph: string[] = [];
-    let lastWasSection = false;
-    
-    for (const { item, index } of sortedItems) {
-      const tableIdx = itemToTableMap.get(index);
-      
-      if (tableIdx !== undefined && !processedTables.has(tableIdx)) {
-        // First item of a table - add the whole table
-        if (currentParagraph.length > 0) {
-          const paragraphText = currentParagraph.join(' ');
-          result += paragraphText;
-          result += '\n\n';
-          currentParagraph = [];
-        }
-        
-        const table = tables[tableIdx];
-        result += '\n' + this.formatTableAsText(table) + '\n\n';
-        processedTables.add(tableIdx);
-        lastY = item.y;
-        lastWasSection = false;
-      } else if (tableIdx === undefined) {
-        // Regular text - preserve paragraph flow
-        const yGap = Math.abs(lastY - item.y);
-        const isSection = this.isSectionHeader(item.text);
-        
-        // Handle section headers specially
-        if (isSection) {
-          // Add current paragraph before section
-          if (currentParagraph.length > 0) {
-            const paragraphText = currentParagraph.join(' ');
-            result += paragraphText + '\n\n';
-            currentParagraph = [];
-          }
-          
-          // Add section header with extra spacing
-          result += item.text + '\n\n';
-          lastWasSection = true;
-        } else if (lastWasSection) {
-          // Start new paragraph after section header
-          currentParagraph = [item.text];
-          lastWasSection = false;
-        } else if (yGap > 35) {
-          // Large gap - new paragraph
-          if (currentParagraph.length > 0) {
-            const paragraphText = currentParagraph.join(' ');
-            result += paragraphText + '\n\n';
-            currentParagraph = [];
-          }
-          currentParagraph.push(item.text);
-        } else if (yGap > 20 && this.shouldBreakParagraph(currentParagraph.join(' '), item.text, yGap)) {
-          // Medium gap and looks like paragraph break
-          if (currentParagraph.length > 0) {
-            const paragraphText = currentParagraph.join(' ');
-            result += paragraphText + '\n\n';
-            currentParagraph = [];
-          }
-          currentParagraph.push(item.text);
-        } else if (yGap > 5) {
-          // Same paragraph, add to current
-          currentParagraph.push(item.text);
-        } else {
-          // Same line
-          if (currentParagraph.length > 0) {
-            const lastText = currentParagraph[currentParagraph.length - 1];
-            if (!lastText.endsWith(' ')) {
-              currentParagraph[currentParagraph.length - 1] = lastText + ' ' + item.text;
-            } else {
-              currentParagraph.push(item.text);
-            }
-          } else {
-            currentParagraph.push(item.text);
-          }
-        }
-        
-        lastY = item.y;
-      }
-    }
-    
-    // Add any remaining paragraph
-    if (currentParagraph.length > 0) {
-      result += currentParagraph.join(' ');
-    }
-    
-    return result.trim();
+    // For now, just use normal text reconstruction since tables are handled separately
+    // This avoids the complex mixed table/text reconstruction that may be causing issues
+    return this.reconstructNormalText(textItems);
   }
 
   // Format table structure as text with preserved alignment
@@ -1228,7 +1123,7 @@ export class DocumentProcessor {
     
     let result = '';
     let lastY = Infinity;
-    let currentLine: string[] = [];
+    let currentLineItems: TextItem[] = [];
     let lastWasSection = false;
     
     for (const item of sortedItems) {
@@ -1237,8 +1132,8 @@ export class DocumentProcessor {
       
       if (yGap > 5) {
         // New line
-        if (currentLine.length > 0) {
-          const lineText = currentLine.join(' ');
+        if (currentLineItems.length > 0) {
+          const lineText = this.joinLineItems(currentLineItems);
           const lineIsSection = this.isSectionHeader(lineText);
           
           if (lineIsSection) {
@@ -1257,18 +1152,18 @@ export class DocumentProcessor {
             result += (result.length > 0 ? ' ' : '') + lineText;
           }
         }
-        currentLine = [item.text];
+        currentLineItems = [item];
       } else {
         // Same line
-        currentLine.push(item.text);
+        currentLineItems.push(item);
       }
       
       lastY = item.y;
     }
     
     // Add remaining line
-    if (currentLine.length > 0) {
-      const lineText = currentLine.join(' ');
+    if (currentLineItems.length > 0) {
+      const lineText = this.joinLineItems(currentLineItems);
       if (this.isSectionHeader(lineText)) {
         result += (result.length > 0 ? '\n\n' : '') + lineText;
       } else {
@@ -1277,5 +1172,37 @@ export class DocumentProcessor {
     }
     
     return result.trim();
+  }
+  
+  // Intelligently join text items on the same line based on X-position proximity
+  private joinLineItems(items: TextItem[]): string {
+    if (items.length === 0) return '';
+    if (items.length === 1) return items[0].text;
+    
+    // Sort by X position (left to right)
+    const sortedItems = [...items].sort((a, b) => a.x - b.x);
+    
+    let result = sortedItems[0].text;
+    
+    for (let i = 1; i < sortedItems.length; i++) {
+      const prevItem = sortedItems[i - 1];
+      const currItem = sortedItems[i];
+      
+      // Calculate the gap between the end of previous item and start of current item
+      const gap = currItem.x - (prevItem.x + prevItem.width);
+      
+      // Determine if we need a space based on the gap
+      // Small gap (< 3) means characters are part of the same word
+      // Larger gap means they're separate words
+      if (gap < 3) {
+        // Join directly without space (same word)
+        result += currItem.text;
+      } else {
+        // Add space between words
+        result += ' ' + currItem.text;
+      }
+    }
+    
+    return result;
   }
 }
