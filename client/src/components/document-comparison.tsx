@@ -334,24 +334,11 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
           </div>
         </div>
 
-        {/* Before/After Comparison */}
+        {/* Before/After Comparison - Side by side */}
         <div className="grid lg:grid-cols-2 gap-6">
           {/* Original Text */}
           <div>
             <div className="flex items-center mb-3">
-              <h3 className="text-md font-medium">Original Document</h3>
-              <Badge variant="destructive" className="ml-2">
-                Contains PHI/PII
-              </Badge>
-              {hasEnhancedFormat && (
-                <Badge variant="outline" className="ml-2 border-blue-500 text-blue-600">
-                  Enhanced Format
-                </Badge>
-              )}
-            </div>
-            <div className="text-xs text-muted-foreground mb-2">
-              Select text to manually redact it
-            </div>
             <div 
               ref={originalRef}
               className="bg-muted border border-border rounded-lg p-4 h-96 overflow-y-auto"
