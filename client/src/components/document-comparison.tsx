@@ -144,6 +144,18 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
     });
   };
 
+  // Handle clicking on manual redaction to undo it
+  const handleManualRedactionClick = (manualIndex: number) => {
+    setManualRedactions(prev => {
+      const removed = prev[manualIndex];
+      toast({
+        title: 'Manual redaction removed',
+        description: `"${removed.text.slice(0, 30)}${removed.text.length > 30 ? '...' : ''}" has been restored.`,
+      });
+      return prev.filter((_, index) => index !== manualIndex);
+    });
+  };
+
   // Handle text selection for manual redaction
   const handleTextSelection = () => {
     const selection = window.getSelection();
@@ -219,6 +231,7 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
       id: string; 
       isActive: boolean;
       autoIndex: number | null;
+      manualIndex: number | null;
     }> = [];
     
     // Add auto-detected redactions with their active state
@@ -228,7 +241,8 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
         end: item.endIndex,
         id: `auto-${index}`,
         isActive: activeRedactions.has(index),
-        autoIndex: index
+        autoIndex: index,
+        manualIndex: null
       });
     });
     
@@ -239,7 +253,8 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
         end: item.endIndex,
         id: `manual-${index}`,
         isActive: true,
-        autoIndex: null
+        autoIndex: null,
+        manualIndex: index
       });
     });
     
@@ -263,19 +278,25 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
       
       // Add the redaction (either as [REDACTED] or as clickable original text)
       if (redaction.isActive) {
-        // Show [REDACTED] - clickable to restore
+        // Show [REDACTED] - clickable to restore or remove
         parts.push(
           <span
             key={`redaction-${i}`}
             className="bg-destructive/20 px-1 py-0.5 rounded text-destructive font-semibold text-xs cursor-pointer hover:bg-destructive/30 transition-colors"
-            onClick={() => redaction.autoIndex !== null && handleRedactionClick(redaction.autoIndex)}
+            onClick={() => {
+              if (redaction.autoIndex !== null) {
+                handleRedactionClick(redaction.autoIndex);
+              } else if (redaction.manualIndex !== null) {
+                handleManualRedactionClick(redaction.manualIndex);
+              }
+            }}
             data-testid={`redaction-${i}`}
           >
             [REDACTED]
           </span>
         );
       } else {
-        // Show original text - clickable to re-redact
+        // Show original text - clickable to re-redact (only for auto-detected)
         const originalText = originalDisplayText.slice(redaction.start, redaction.end);
         parts.push(
           <span
@@ -342,7 +363,7 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
               <h3 className="text-md font-medium">Original Document</h3>
             </div>
             <div className="text-xs text-muted-foreground mb-2 h-4">
-              <span className="invisible">Spacer</span>
+              Select text to manually redact
             </div>
             <div 
               ref={originalRef}
