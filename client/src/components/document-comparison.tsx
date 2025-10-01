@@ -337,13 +337,17 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
         {/* Before/After Comparison - Side by side */}
         <div className="grid grid-cols-2 gap-6">
           {/* Original Text */}
-          <div>
-            <div className="flex items-center mb-3">
+          <div className="flex flex-col">
+            <div className="flex items-center justify-between mb-3 h-8">
               <h3 className="text-md font-medium">Original Document</h3>
+            </div>
+            <div className="text-xs text-muted-foreground mb-2 h-4">
+              <span className="invisible">Spacer</span>
             </div>
             <div 
               ref={originalRef}
               className="bg-muted border border-border rounded-lg p-4 h-96 overflow-y-auto"
+              data-testid="original-document-box"
             >
               <div 
                 className="font-mono text-sm text-muted-foreground whitespace-pre-wrap select-text"
@@ -356,8 +360,8 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
           </div>
 
           {/* Redacted Text */}
-          <div>
-            <div className="flex items-center justify-between mb-3">
+          <div className="flex flex-col">
+            <div className="flex items-center justify-between mb-3 h-8">
               <div className="flex items-center flex-wrap gap-2">
                 <h3 className="text-md font-medium">Redacted Document</h3>
                 <Badge variant="default" className="bg-green-100 text-green-800">
@@ -374,7 +378,7 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
                 size="sm"
                 onClick={handleCopyRedacted}
                 data-testid="button-copy-redacted"
-                className="ml-auto"
+                className="ml-auto flex-shrink-0"
               >
                 {copied ? (
                   <Check className="h-4 w-4" />
@@ -384,12 +388,13 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
                 <span className="ml-2">{copied ? 'Copied' : 'Copy'}</span>
               </Button>
             </div>
-            <div className="text-xs text-muted-foreground mb-2">
+            <div className="text-xs text-muted-foreground mb-2 h-4">
               Click [REDACTED] to restore • Click restored text (green) to re-redact
             </div>
             <div 
               ref={redactedRef}
               className="bg-muted border border-border rounded-lg p-4 h-96 overflow-y-auto"
+              data-testid="redacted-document-box"
             >
               <div 
                 className="font-mono text-sm text-muted-foreground whitespace-pre-wrap"
