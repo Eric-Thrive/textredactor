@@ -324,11 +324,11 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
           <h3 className="text-sm font-medium mb-3">Detection Summary</h3>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             {detectionSummary.map((item, index) => (
-              <div key={index} className="text-center">
-                <div className="text-lg font-semibold text-yellow-600" data-testid={`count-${item.category.toLowerCase()}`}>
+              <div key={index} className="flex flex-col items-center justify-center h-16 bg-background rounded">
+                <div className="text-lg font-semibold text-yellow-600 leading-tight" data-testid={`count-${item.category.toLowerCase()}`}>
                   {item.count}
                 </div>
-                <div className="text-xs text-muted-foreground">{item.category}</div>
+                <div className="text-xs text-muted-foreground leading-tight mt-1">{item.category}</div>
               </div>
             ))}
           </div>
