@@ -663,13 +663,13 @@ export class DocumentProcessor {
       const currentRow = rowGroups[i];
       const tableCandidate = this.analyzeTableCandidate(rowGroups, i, usedItems);
       
-      if (tableCandidate && tableCandidate.confidence > 0.7) {
+      if (tableCandidate && tableCandidate.confidence > 0.85) {
         // Additional validation: check for consistent column spacing and table-like structure
         const hasConsistentSpacing = this.validateTableSpacing(tableCandidate);
         const hasTableStructure = this.validateTableStructure(rowGroups, i, tableCandidate);
         
-        // Accept table if it has consistent spacing OR clear table structure
-        if (hasConsistentSpacing || hasTableStructure) {
+        // Accept table if it has BOTH consistent spacing AND clear table structure (stricter validation)
+        if (hasConsistentSpacing && hasTableStructure) {
           tables.push(tableCandidate);
           // Mark used rows
           for (const cell of tableCandidate.cells) {
@@ -689,19 +689,23 @@ export class DocumentProcessor {
     for (let i = 0; i < rowGroups.length; i++) {
       const row = rowGroups[i];
       
-      // Check if this row contains numeric score data
-      const hasScorePattern = row.some(item => {
-        // Look for patterns like "95-110", "58", percentiles, etc.
-        return /\d+-\d+/.test(item.text) || // Range like 95-110
-               /^\d+$/.test(item.text.trim()) || // Pure numbers
-               /^\d+\s*(st|nd|rd|th)?$/.test(item.text.trim()) || // Percentiles
-               /^(Average|Superior|Below Average|Low|High)$/i.test(item.text.trim()); // Score labels
+      // More strict score pattern - require multiple score-like elements, not just any numbers
+      const scoreElements = row.filter(item => {
+        const text = item.text.trim();
+        // Look for specific score patterns
+        return /^\d+-\d+$/.test(text) || // Range like 95-110
+               (/^\d+$/.test(text) && parseInt(text) >= 0 && parseInt(text) <= 200) || // Score numbers (0-200 range)
+               /^\d+\s*(st|nd|rd|th)$/.test(text) || // Percentiles
+               /^(Average|Superior|Below Average|Low|High|Very High|Very Low)$/i.test(text); // Score labels
       });
       
-      if (hasScorePattern && row.length >= 3) {
+      // Require at least 2 score elements per row and majority of items to be score-related
+      const hasStrongScorePattern = scoreElements.length >= 2 && scoreElements.length >= row.length * 0.5;
+      
+      if (hasStrongScorePattern && row.length >= 3) {
         // Try to build a table from this and subsequent rows
         const scoreTable = this.buildScoreTable(rowGroups, i);
-        if (scoreTable && scoreTable.rows >= 2) {
+        if (scoreTable && scoreTable.rows >= 4) {
           tables.push(scoreTable);
         }
       }
@@ -720,11 +724,15 @@ export class DocumentProcessor {
     for (let rowIdx = startIdx; rowIdx < Math.min(startIdx + 10, rowGroups.length); rowIdx++) {
       const row = rowGroups[rowIdx];
       
-      // Check if this row continues the table pattern
-      const isScoreRow = row.some(item => 
-        /\d+/.test(item.text) || // Contains numbers
-        /^(Average|Superior|Below Average|Low|High|[REDACTED])$/i.test(item.text.trim())
-      );
+      // Check if this row continues the table pattern - require strong score indicators
+      const scoreElements = row.filter(item => {
+        const text = item.text.trim();
+        return /^\d+-\d+$/.test(text) || // Range
+               (/^\d+$/.test(text) && parseInt(text) >= 0 && parseInt(text) <= 200) || // Score numbers
+               /^\d+\s*(st|nd|rd|th)$/.test(text) || // Percentiles
+               /^(Average|Superior|Below Average|Low|High|Very High|Very Low)$/i.test(text); // Score labels
+      });
+      const isScoreRow = scoreElements.length >= 2 && scoreElements.length >= row.length * 0.4;
       
       if (!isScoreRow && rowCount > 0) {
         // Stop if we hit a non-score row after starting
@@ -751,7 +759,8 @@ export class DocumentProcessor {
       }
     }
     
-    if (rowCount < 2 || maxColumns < 3) return null;
+    // Require at least 4 rows for score tables to avoid false positives
+    if (rowCount < 4 || maxColumns < 3) return null;
     
     // Calculate bounds
     const allX = tableCells.map(cell => cell.x);
@@ -851,9 +860,9 @@ export class DocumentProcessor {
       confidence += alignmentScore;
     }
     
-    // Require at least 3 rows and high confidence for actual tables
-    // Balance between avoiding false positives and detecting real tables
-    if (rowCount < 3 || confidence / rowCount < 0.75) return null;
+    // Require at least 5 rows and very high confidence to avoid false positives
+    // This ensures we only detect genuine tables, not regular text with numbers
+    if (rowCount < 5 || confidence / rowCount < 0.85) return null;
     
     // Calculate table bounds
     const allX = tableCells.map(cell => cell.x);
