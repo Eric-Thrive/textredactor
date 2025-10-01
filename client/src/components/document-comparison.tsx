@@ -335,7 +335,7 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
         </div>
 
         {/* Before/After Comparison - Side by side */}
-        <div className="grid lg:grid-cols-2 gap-6">
+        <div className="grid grid-cols-2 gap-6">
           {/* Original Text */}
           <div>
             <div className="flex items-center mb-3">
@@ -358,13 +358,13 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
           {/* Redacted Text */}
           <div>
             <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center">
+              <div className="flex items-center flex-wrap gap-2">
                 <h3 className="text-md font-medium">Redacted Document</h3>
-                <Badge variant="default" className="ml-2 bg-green-100 text-green-800">
+                <Badge variant="default" className="bg-green-100 text-green-800">
                   HIPAA/FERPA Compliant
                 </Badge>
                 {hasEnhancedFormat && (
-                  <Badge variant="outline" className="ml-2 border-blue-500 text-blue-600">
+                  <Badge variant="outline" className="border-blue-500 text-blue-600">
                     Enhanced Format
                   </Badge>
                 )}
@@ -374,6 +374,7 @@ export function DocumentComparison({ processedDoc: processedDoc }: DocumentCompa
                 size="sm"
                 onClick={handleCopyRedacted}
                 data-testid="button-copy-redacted"
+                className="ml-auto"
               >
                 {copied ? (
                   <Check className="h-4 w-4" />
