@@ -705,7 +705,7 @@ export class DocumentProcessor {
       if (hasStrongScorePattern && row.length >= 3) {
         // Try to build a table from this and subsequent rows
         const scoreTable = this.buildScoreTable(rowGroups, i);
-        if (scoreTable && scoreTable.rows >= 4) {
+        if (scoreTable && scoreTable.rows >= 3) {
           tables.push(scoreTable);
         }
       }
@@ -759,8 +759,8 @@ export class DocumentProcessor {
       }
     }
     
-    // Require at least 4 rows for score tables to avoid false positives
-    if (rowCount < 4 || maxColumns < 3) return null;
+    // Require at least 3 rows for score tables - balanced to catch real assessment tables
+    if (rowCount < 3 || maxColumns < 3) return null;
     
     // Calculate bounds
     const allX = tableCells.map(cell => cell.x);
@@ -860,9 +860,9 @@ export class DocumentProcessor {
       confidence += alignmentScore;
     }
     
-    // Require at least 5 rows and very high confidence to avoid false positives
-    // This ensures we only detect genuine tables, not regular text with numbers
-    if (rowCount < 5 || confidence / rowCount < 0.85) return null;
+    // Require at least 3 rows and very high confidence to avoid false positives
+    // Balanced approach: catch real tables (including shorter assessment tables) while avoiding false positives
+    if (rowCount < 3 || confidence / rowCount < 0.85) return null;
     
     // Calculate table bounds
     const allX = tableCells.map(cell => cell.x);
