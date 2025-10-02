@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Shield, Lock, GraduationCap, ArrowLeft, Eye, FileText } from 'lucide-react';
+import { Shield, Lock, GraduationCap, ArrowLeft, Eye, FileText, Github } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Link } from 'wouter';
 import { RedactionQuestionnaire } from '@/components/redaction-questionnaire';
 import { FileUpload } from '@/components/file-upload';
 import { DetectionSettingsComponent } from '@/components/detection-settings';
@@ -180,6 +181,12 @@ export default function Home() {
                   Session Only - No Data Stored
                 </span>
               </div>
+              <Link href="/github-setup">
+                <Button variant="outline" size="sm" data-testid="button-github-setup">
+                  <Github className="mr-2 h-4 w-4" />
+                  GitHub Setup
+                </Button>
+              </Link>
             </div>
           </div>
         </div>
